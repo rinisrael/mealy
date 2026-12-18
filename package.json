@@ -1,0 +1,19 @@
+{
+  "name": "mealy",
+  "version": "1.0.0",
+  "description": "Dinner planner for 2. Plans menus, builds grocery lists, tracks pantry, and stores recipes.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js",
+    "lint": "node --check server.js"
+  },
+  "dependencies": {
+    "@google/genai": "^3.11.1",
+    "@supabase/supabase-js": "^2.120.1",
+    "@zxing/library": "^0.23.0",
+    "express": "^5.3.0"
+  }
+}
