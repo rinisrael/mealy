@@ -524,14 +524,77 @@ const defaultShelf=(n,z)=>{if((z||defaultZone(n))==="freezer")return"long";const
 const touchLo=(n,u,extra)=>{const k=n?n+"|"+(u||"pcs"):"";const prev=(k&&S.loMeta&&S.loMeta[k])||{};const z=(extra&&extra.z)||prev.z||(n?defaultZone(n):"pantry");const sl=(extra&&extra.sl)||prev.sl||(n?defaultShelf(n,z):"long");const exp=extra&&extra.exp!==undefined?extra.exp:(prev.exp||"");const m={by:actorName(),at:new Date().toISOString(),z,sl,exp};if(!S.loMeta||typeof S.loMeta!=="object")S.loMeta={};if(k)S.loMeta[k]=m;S.panMeta={by:m.by,at:m.at}};
 const touchAp=(name,on)=>{if(!S.apMeta||typeof S.apMeta!=="object")S.apMeta={};if(!S.rjMeta||typeof S.rjMeta!=="object")S.rjMeta={};const m={by:actorName(),at:new Date().toISOString()};if(on){S.apMeta[name]=m;delete S.rjMeta[name]}else{delete S.apMeta[name]}};
 const touchRj=(name)=>{if(!S.apMeta||typeof S.apMeta!=="object")S.apMeta={};if(!S.rjMeta||typeof S.rjMeta!=="object")S.rjMeta={};delete S.apMeta[name];S.rjMeta[name]={by:actorName(),at:new Date().toISOString()}};
-async function apiFetch(url,opts={}){const hdr=Object.assign({},opts.headers||{});if(CURRENT_SESSION&&CURRENT_SESSION.access_token)hdr.Authorization="Bearer "+CURRENT_SESSION.access_token;if(opts.body&&!hdr["Content-Type"])hdr["Content-Type"]="application/json";const r=await fetch(url,Object.assign({},opts,{headers:hdr}));const data=await r.json().catch(()=>({}));if(!r.ok){const err=new Error(data&&data.error?data.error:("Request failed ("+r.status+")"));err.status=r.status;throw err}return data}
-async function sb(m,path,body,extra){const hdr=Object.assign({apikey:KEY,"Content-Type":"application/json"},extra||{});if(CURRENT_SESSION&&CURRENT_SESSION.access_token&&!hdr.Authorization)hdr.Authorization="Bearer "+CURRENT_SESSION.access_token;const r=await fetch(SB+path,{method:m,headers:hdr,body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,160));const t=await r.text();return t?JSON.parse(t):null}
-function setSt(t,err){let d=document.getElementById("sv");if(!d){d=document.createElement("div");d.id="sv";d.setAttribute("role","status");d.style.cssText="position:fixed;right:8px;bottom:8px;z-index:90;font:700 12px 'DM Sans',sans-serif;padding:6px 12px;border-radius:99px;pointer-events:none";document.body.appendChild(d)}d.textContent=t;d.style.background=err?"var(--mg)":"var(--card)";d.style.color=err?"var(--mgx)":"var(--mute)";d.style.border="1px solid var(--line)";d.style.opacity=t?1:0}
-const pkey=l=>l.n+"|"+l.u,rst=i=>S.rj.includes(i)?"rejected":S.ap.includes(i)?"approved":"pending",stRest=()=>{const o=Object.assign({},S);delete o.lo;delete o.gen;return o};
+let TOKEN_REFRESH_PROM=null,SB_ANON_FALLBACK=false,LAST_SYNC_ERR="";
+async function getFreshAccessToken(forceRefresh=false){
+  if(!sbClient)return CURRENT_SESSION&&CURRENT_SESSION.access_token?CURRENT_SESSION.access_token:"";
+  const nowSec=Math.floor(Date.now()/1000);
+  const exp=CURRENT_SESSION&&CURRENT_SESSION.expires_at?Number(CURRENT_SESSION.expires_at):0;
+  const needsRefresh=forceRefresh||!CURRENT_SESSION||!CURRENT_SESSION.access_token||(exp>0&&exp-nowSec<60);
+  if(!needsRefresh)return CURRENT_SESSION.access_token;
+  if(TOKEN_REFRESH_PROM)return TOKEN_REFRESH_PROM;
+  TOKEN_REFRESH_PROM=(async()=>{
+    try{
+      if(!forceRefresh){
+        const {data}=await sbClient.auth.getSession();
+        if(data&&data.session&&data.session.access_token){
+          const e2=Number(data.session.expires_at||0);
+          if(!e2||e2-Math.floor(Date.now()/1000)>=60){CURRENT_SESSION=data.session;return CURRENT_SESSION.access_token}
+        }
+      }
+      const {data:refData}=await sbClient.auth.refreshSession();
+      if(refData&&refData.session&&refData.session.access_token){CURRENT_SESSION=refData.session;return CURRENT_SESSION.access_token}
+    }catch(e){}
+    return CURRENT_SESSION&&CURRENT_SESSION.access_token?CURRENT_SESSION.access_token:"";
+  })().finally(()=>{TOKEN_REFRESH_PROM=null});
+  return TOKEN_REFRESH_PROM;
+}
+async function apiFetch(url,opts={}){
+  const run=async(force)=>{
+    const hdr=Object.assign({},opts.headers||{});
+    const tok=await getFreshAccessToken(force);
+    if(tok)hdr.Authorization="Bearer "+tok;
+    if(opts.body&&!hdr["Content-Type"])hdr["Content-Type"]="application/json";
+    return fetch(url,Object.assign({},opts,{headers:hdr}));
+  };
+  let r=await run(false);
+  if(r.status===401&&sbClient)r=await run(true);
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok){const err=new Error(data&&data.error?data.error:("Request failed ("+r.status+")"));err.status=r.status;throw err}
+  return data;
+}
+async function sb(m,path,body,extra){
+  const req=async(useAuth,forceRefresh)=>{
+    const hdr=Object.assign({apikey:KEY,"Content-Type":"application/json"},extra||{});
+    if(useAuth&&!hdr.Authorization){
+      const tok=await getFreshAccessToken(forceRefresh);
+      if(tok)hdr.Authorization="Bearer "+tok;
+    }else if(!useAuth){delete hdr.Authorization}
+    return fetch(SB+path,{method:m,headers:hdr,body:body===undefined?undefined:JSON.stringify(body)});
+  };
+  let useAuth=!(SB_ANON_FALLBACK&&m!=="GET"&&AUTH_USER_ID);
+  let r=await req(useAuth,false);
+  if(r.status===401&&useAuth&&sbClient)r=await req(true,true);
+  if(!r.ok&&useAuth&&(r.status===401||r.status===403)&&AUTH_USER_ID&&CURRENT_SESSION){
+    const errTxt=await r.text().catch(()=>"");
+    if(/42501|row-level security|permission denied|jwt/i.test(errTxt)||r.status===403){
+      const r2=await req(false,false);
+      if(r2.ok){
+        if(m!=="GET")SB_ANON_FALLBACK=true;
+        const t2=await r2.text();return t2?JSON.parse(t2):null;
+      }
+      throw new Error(r.status+" "+errTxt.slice(0,160));
+    }
+    throw new Error(r.status+" "+errTxt.slice(0,160));
+  }
+  if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,160));
+  const t=await r.text();return t?JSON.parse(t):null;
+}
+function setSt(t,err){let d=document.getElementById("sv");if(!d){d=document.createElement("div");d.id="sv";d.setAttribute("role","status");d.style.cssText="position:fixed;right:8px;bottom:8px;z-index:90;font:700 12px 'DM Sans',sans-serif;padding:6px 12px;border-radius:99px;pointer-events:none;max-width:calc(100vw - 24px);text-align:center";document.body.appendChild(d)}d.textContent=t;d.style.background=err?"var(--mg)":"var(--card)";d.style.color=err?"var(--mgx)":"var(--mute)";d.style.border="1px solid var(--line)";d.style.opacity=t?1:0}
+const pkey=l=>l.n+"|"+l.u,rst=i=>S.rj.includes(i)?"rejected":S.ap.includes(i)?"approved":"pending",stRest=()=>{const o=Object.assign({},S);delete o.lo;delete o.gen;delete o._dirty;return o};
 function syncBarHtml(){if(!AUTH_USER_ID||!READY)return"";
 const peers=Object.values(LIVE_PEERS).map(p=>p&&p.name).filter(Boolean);
-const dotCls=LOCAL?"warn":(LIVE_STATUS==="SUBSCRIBED"?"":"off");
-const onlineTxt=LOCAL?"Offline / local mode":peers.length>1?`Live · Online: ${peers.join(", ")}`:LIVE_STATUS==="SUBSCRIBED"?"Live sync connected":"Connecting live sync…";
+const dotCls=(LOCAL||LAST_SYNC_ERR)?"warn":(LIVE_STATUS==="SUBSCRIBED"?"":"off");
+const onlineTxt=LOCAL?"Offline / local mode":LAST_SYNC_ERR?`Sync retrying (${LAST_SYNC_ERR})`:peers.length>1?`Live · Online: ${peers.join(", ")}`:LIVE_STATUS==="SUBSCRIBED"?"Live sync connected":"Connecting live sync…";
 const lastTxt=S.syncInfo?metaStr(S.syncInfo,"Updated"):"";
 return `<div class="sync-bar" style="margin:0 0 12px"><span class="sync-live"><i class="sync-dot ${dotCls}"></i><span><strong>${E(onlineTxt)}</strong>${lastTxt?" · "+lastTxt:""}</span></span><button type="button" class="reset" style="margin:0;padding:4px 10px;font-size:12px" data-a="syncnow">Sync now</button></div>`}
 function renderSyncBar(){const el=document.getElementById("set-sync");if(el)el.innerHTML=syncBarHtml()}
@@ -539,39 +602,63 @@ function broadcastSync(){if(!LIVE_CH||LIVE_STATUS!=="SUBSCRIBED")return;LIVE_CH.
 function startLiveSync(){if(!sbClient||!CURRENT_SESSION||!AUTH_USER_ID||LOCAL)return;stopLiveSync();
 const key=myEmail()||AUTH_USER_ID;
 LIVE_CH=sbClient.channel("mealy-household",{config:{broadcast:{self:false},presence:{key}}});
-LIVE_CH.on("broadcast",{event:"mealy-sync"},({payload})=>{if(!READY)return;pullRemote(true,payload&&payload.by?payload.by+" updated":"Household updated")});
-LIVE_CH.on("postgres_changes",{event:"*",schema:"public",table:"app_state"},()=>{if(!READY)return;clearTimeout(PG_TMR);PG_TMR=setTimeout(()=>pullRemote(true),450)});
-LIVE_CH.on("postgres_changes",{event:"*",schema:"public",table:"pantry"},()=>{if(!READY)return;clearTimeout(PG_TMR);PG_TMR=setTimeout(()=>pullRemote(true),450)});
-LIVE_CH.on("postgres_changes",{event:"*",schema:"public",table:"recipes"},()=>{if(!READY)return;clearTimeout(PG_TMR);PG_TMR=setTimeout(()=>pullRemote(true),450)});
+LIVE_CH.on("broadcast",{event:"mealy-sync"},({payload})=>{if(!READY||DIRTY||BUSY)return;pullRemote(true,payload&&payload.by?payload.by+" updated":"Household updated")});
+LIVE_CH.on("postgres_changes",{event:"*",schema:"public",table:"app_state"},()=>{if(!READY||DIRTY||BUSY)return;clearTimeout(PG_TMR);PG_TMR=setTimeout(()=>pullRemote(true),450)});
+LIVE_CH.on("postgres_changes",{event:"*",schema:"public",table:"pantry"},()=>{if(!READY||DIRTY||BUSY)return;clearTimeout(PG_TMR);PG_TMR=setTimeout(()=>pullRemote(true),450)});
+LIVE_CH.on("postgres_changes",{event:"*",schema:"public",table:"recipes"},()=>{if(!READY||DIRTY||BUSY)return;clearTimeout(PG_TMR);PG_TMR=setTimeout(()=>pullRemote(true),450)});
 LIVE_CH.on("presence",{event:"sync"},()=>{if(!LIVE_CH)return;const st=LIVE_CH.presenceState()||{};const next={};Object.entries(st).forEach(([k,arr])=>{const row=Array.isArray(arr)&&arr[0];if(row)next[k]=row});LIVE_PEERS=next;renderSyncBar()});
 LIVE_CH.subscribe(async status=>{LIVE_STATUS=status;renderSyncBar();if(status==="SUBSCRIBED"&&LIVE_CH){try{await LIVE_CH.track({email:myEmail(),name:actorName(),at:new Date().toISOString()})}catch(e){}}});
 }
 function stopLiveSync(){clearTimeout(PG_TMR);PG_TMR=0;LIVE_STATUS="idle";LIVE_PEERS={};if(LIVE_CH&&sbClient){try{sbClient.removeChannel(LIVE_CH)}catch(e){}LIVE_CH=null}renderSyncBar()}
-async function pullRemote(reRender=true,toast=""){if(!READY||!AUTH_USER_ID||BUSY)return;if(PULL_PROM)return PULL_PROM;
-PULL_PROM=(async()=>{const locChk=Object.assign({},S.chk||{}),locMeta=Object.assign({},S.chkMeta||{}),hadDirty=DIRTY;
-await load();LOCAL=false;
+async function pullRemote(reRender=true,toast=""){if(!READY||!AUTH_USER_ID||BUSY)return;
+if(DIRTY){await push();if(DIRTY)return}
+if(PULL_PROM)return PULL_PROM;
+PULL_PROM=(async()=>{const locChk=Object.assign({},S.chk||{}),locMeta=Object.assign({},S.chkMeta||{});
+await load();LOCAL=false;LAST_SYNC_ERR="";
 const mg=mergeChkMeta(locMeta,S.chkMeta,locChk,S.chk);S.chk=mg.chk;S.chkMeta=mg.chkMeta;
 mig();compact();LAST_SYNC_AT=Date.now();
-if(hadDirty){DIRTY=true;save()}
 if(reRender)render();else renderSyncBar();
 if(toast)setSt(toast);else setSt("Synced");
 })().catch(()=>{setSt("Sync check failed",true)}).finally(()=>{PULL_PROM=null});
 return PULL_PROM}
-async function push(){if(!READY)return;if(BUSY){DIRTY=true;return}BUSY=true;DIRTY=false;clearTimeout(tm);tm=0;
-if(LOCAL){S.ts=Date.now();lsSet(LSK,S);setSt("Saved locally");BUSY=false;return}
+async function push(){if(!READY)return;if(BUSY){DIRTY=true;return}BUSY=true;DIRTY=false;clearTimeout(tm);tm=0;clearTimeout(RT);RT=0;
+if(LOCAL){S.ts=Date.now();S._dirty=1;lsSet(LSK,S);setSt("Saved locally");BUSY=false;return}
 setSt("Saving…");
 try{S.ts=Date.now();const now=new Date().toISOString();S.syncInfo={by:actorName(),at:now};
-const cur={};S.lo.forEach(l=>cur[pkey(l)]=l);
+const cur={},curNorm=new Set();
+S.lo.forEach(l=>{
+  if(!l||!String(l.n||"").trim()||!String(l.u||"").trim())return;
+  const q=+l.q;if(!Number.isFinite(q)||q<=0)return;
+  const nk=String(l.n).trim().toLowerCase()+"|"+String(l.u).trim().toLowerCase();
+  if(curNorm.has(nk))return;curNorm.add(nk);
+  cur[pkey(l)]={n:l.n,u:l.u,q:Math.round(q*100)/100};
+});
 const up=Object.keys(cur).filter(k=>!SYN.lo[k]||SYN.lo[k].q!==cur[k].q).map(k=>({name:cur[k].n,qty:cur[k].q,unit:cur[k].u,updated_at:now})),del=Object.keys(SYN.lo).filter(k=>!cur[k]);
 if(up.length)await sb("POST","pantry?on_conflict=name,unit",up,{Prefer:"resolution=merge-duplicates,return=minimal"});
 for(const k of del){const o=SYN.lo[k];await sb("DELETE","pantry?name=eq."+encodeURIComponent(o.n)+"&unit=eq."+encodeURIComponent(o.u),undefined,{Prefer:"return=minimal"});delete SYN.lo[k]}
 up.forEach(r=>SYN.lo[r.name+"|"+r.unit]={n:r.name,u:r.unit,q:r.qty});
-const rows=[],seen=new Set();S.gen.forEach((d,j)=>{if(seen.has(d.n))return;seen.add(d.n);const status=rst(BASE+j),sig=status+JSON.stringify(d);if(SYN.rc[d.n]!==sig)rows.push({name:d.n,status,data:d,updated_at:now,sig})});
+const rows=[],seen=new Set();
+S.gen.forEach((d,j)=>{
+  if(!d||!d.n)return;
+  const nk=String(d.n).trim().toLowerCase();
+  if(seen.has(nk))return;seen.add(nk);
+  const status=rst(BASE+j),sig=status+JSON.stringify(d);
+  if(SYN.rc[d.n]!==sig)rows.push({name:d.n,status,data:d,updated_at:now,sig});
+});
 if(rows.length){await sb("POST","recipes?on_conflict=name",rows.map(({sig,...r})=>r),{Prefer:"resolution=merge-duplicates,return=minimal"});rows.forEach(r=>SYN.rc[r.name]=r.sig)}
-const js=JSON.stringify(stRest());let pushedRemote=false;if(js!==SYN.st){await sb("POST","app_state?on_conflict=key",[{key:"main",value:JSON.parse(js),updated_at:now}],{Prefer:"resolution=merge-duplicates,return=minimal"});SYN.st=js;pushedRemote=true}
-LAST_SYNC_AT=Date.now();lsSet(LSK,S);setSt("Saved");renderSyncBar();if(pushedRemote||up.length||del.length||rows.length)broadcastSync()}catch(e){lsSet(LSK,S);DIRTY=true;setSt("Not saved remotely. Saved locally.",true);clearTimeout(RT);RT=setTimeout(()=>{if(DIRTY)push()},5000)}
+const js=JSON.stringify(stRest());let pushedRemote=false;
+if(js!==SYN.st){await sb("POST","app_state?on_conflict=key",[{key:"main",value:JSON.parse(js),updated_at:now}],{Prefer:"resolution=merge-duplicates,return=minimal"});SYN.st=js;pushedRemote=true}
+delete S._dirty;LAST_SYNC_ERR="";LAST_SYNC_AT=Date.now();lsSet(LSK,S);setSt("Saved");renderSyncBar();
+if(pushedRemote||up.length||del.length||rows.length)broadcastSync()}catch(e){
+  console.error("Mealy remote save failed:",e);
+  S._dirty=1;lsSet(LSK,S);DIRTY=true;
+  const msg=String(e&&e.message||"");
+  LAST_SYNC_ERR=/^401/.test(msg)?"session expired":/^403|42501/.test(msg)?"permission":/failed to fetch|network/i.test(msg)?"offline":"retry";
+  setSt("Not saved remotely ("+LAST_SYNC_ERR+"). Saved locally.",true);renderSyncBar();
+  clearTimeout(RT);RT=setTimeout(()=>{RT=0;if(DIRTY)push()},5000);
+}
 finally{BUSY=false;if(DIRTY&&!RT)tm=setTimeout(push,600)}}
-function save(){if(!READY)return;DIRTY=true;clearTimeout(tm);tm=setTimeout(push,500)}
+function save(){if(!READY)return;S.ts=Date.now();S._dirty=1;lsSet(LSK,S);DIRTY=true;clearTimeout(tm);tm=setTimeout(push,500)}
 const flush=()=>{if(READY&&DIRTY)push()};
 async function load(){const [st,pa,rc]=await Promise.all([sb("GET","app_state?key=eq.main&select=value"),sb("GET","pantry?select=name,qty,unit,updated_at&order=name"),sb("GET","recipes?select=name,status,data,created_at,updated_at&order=id")]);
 if(st&&st[0]&&st[0].value&&typeof st[0].value==="object"){Object.assign(S,st[0].value);SYN.st=JSON.stringify(stRest())}
@@ -684,8 +771,17 @@ if(error&&!AUTH_ERROR)AUTH_ERROR=error.message;
 await handleSession(data&&data.session?data.session:null);
 }catch(e){AUTH_LOADING=false;renderAuth()}
 }
-async function boot(){if(!AUTH_USER_ID)return;overlay("Loading your plan…");try{await load();LOCAL=false;READY=true;mig();compact();LAST_SYNC_AT=Date.now();render();overlay("");startLiveSync();DIRTY=true;push()}catch(e){const saved=lsGet(LSK);if(saved&&typeof saved==="object"){Object.assign(S,saved);rebuildGen()}LOCAL=true;READY=true;mig();compact();render();overlay("");setSt("Local mode (Supabase unreachable)")}}
-document.addEventListener("visibilitychange",()=>{if(!READY)return;if(document.hidden)flush();else if(!LOCAL&&Date.now()-LAST_SYNC_AT>4000)pullRemote(true);else{compact();save();render()}});
+async function boot(){if(!AUTH_USER_ID)return;overlay("Loading your plan…");const localSaved=lsGet(LSK);try{await load();LOCAL=false;
+if(localSaved&&typeof localSaved==="object"&&localSaved._dirty&&(localSaved.ts||0)>(S.ts||0)){
+  const existingNames=new Set(S.gen.map(d=>String(d&&d.n||"").toLowerCase()));
+  (Array.isArray(localSaved.gen)?localSaved.gen:[]).forEach(d=>{if(d&&d.n&&!existingNames.has(String(d.n).toLowerCase())){S.gen.push(d);existingNames.add(String(d.n).toLowerCase())}});
+  rebuildGen();
+  (Array.isArray(localSaved.lo)?localSaved.lo:[]).forEach(l=>{if(l&&l.n&&l.u&&+l.q>0){if(!S.lo.some(x=>pkey(x)===pkey(l)))S.lo.push(l)}});
+  const mg=mergeChkMeta(localSaved.chkMeta,S.chkMeta,localSaved.chk,S.chk);S.chk=mg.chk;S.chkMeta=mg.chkMeta;
+  if(localSaved.ca&&typeof localSaved.ca==="object")S.ca=Object.assign({},S.ca,localSaved.ca);
+}
+READY=true;mig();compact();LAST_SYNC_AT=Date.now();render();overlay("");startLiveSync();DIRTY=true;push()}catch(e){if(localSaved&&typeof localSaved==="object"){Object.assign(S,localSaved);rebuildGen()}LOCAL=true;READY=true;mig();compact();render();overlay("");setSt("Local mode (Supabase unreachable)")}}
+document.addEventListener("visibilitychange",()=>{if(!READY)return;if(document.hidden){flush();return}if(DIRTY){push();return}if(!LOCAL&&Date.now()-LAST_SYNC_AT>4000)pullRemote(true);else{compact();render()}});
 addEventListener("online",()=>{if(!READY)return;if(LOCAL){LOCAL=false;startLiveSync()}if(DIRTY)push();else pullRemote(true,"Back online · Synced")});
 addEventListener("pagehide",flush);
 addEventListener("beforeunload",e=>{if(READY&&(DIRTY||BUSY)){e.preventDefault();e.returnValue=""}});
@@ -933,7 +1029,7 @@ const ctrlBox=`<div class="cfg"><div class="act" style="margin:0 0 8px;justify-c
 if(!all.length){G.innerHTML=subTabs+ctrlBox+'<div class="cfg"><p class="sub" style="margin:0">Choose dates above (or add a recipe) to build your grocery list.</p></div>';return}
 let listCol=`<div class="sum"><span>Estimated total · ${peso(tot)}</span><span>Left · ${peso(left)}</span></div>${(n=>n?`<button class="go" data-a="mv" style="margin:0 0 12px">Move ${n} checked to Pantry</button>`:"")(all.filter(o=>S.chk[o.y]).length)}`;
 Object.keys(CAT).forEach(k=>{const g=all.filter(o=>o.k===k).sort(byN);if(!g.length)return;
-listCol+=`<div class="cat"><h3>${CAT[k]}<span>${peso(g.reduce((z,o)=>z+o.c,0))}</span></h3>`+g.map(o=>`<label class="row${S.chk[o.y]?" done":""}"><input type="checkbox" data-y="${o.y}"${S.chk[o.y]?" checked":""}>${itemThumbHtml(o.n,o.k)}<span class="nm">${o.n}<small>${o.parts.map(p=>Z(p.q)+" "+p.u).join(" + ")}</small>${SUBC[cn(o.n)]?`<small>Alt: ${SUBC[cn(o.n)]}</small>`:""}</span><b>${peso(o.c)}</b></label>`).join("")+"</div>"});
+listCol+=`<div class="cat"><h3>${CAT[k]}<span>${peso(g.reduce((z,o)=>z+o.c,0))}</span></h3>`+g.map(o=>`<label class="row${S.chk[o.y]?" done":""}"><input type="checkbox" data-y="${E(o.y)}"${S.chk[o.y]?" checked":""}>${itemThumbHtml(o.n,o.k)}<span class="nm">${o.n}<small>${o.parts.map(p=>Z(p.q)+" "+p.u).join(" + ")}</small>${SUBC[cn(o.n)]?`<small>Alt: ${SUBC[cn(o.n)]}</small>`:""}</span><b>${peso(o.c)}</b></label>`).join("")+"</div>"});
 const cv=Object.values(a).filter(o=>!o.parts.length);
 listCol+=(cv.length?`<div class="cfg"><details class="mo" style="border-top:0;margin-top:0" data-i="cvp"${O.has("grocvp")?" open":""}><summary style="padding:2px 0 6px">Covered by Pantry (${cv.length})</summary>${cv.sort(byN).map(o=>`<div class="row" style="cursor:default">${itemThumbHtml(o.n,o.k)}<span class="nm">${o.n}<small>Need ${o.need.map(p=>Z(p.q)+" "+p.u).join(" + ")}. Have ${S.lo.filter(l=>nm(l.n,o.n)).map(l=>l.q+" "+l.u).join(" + ")}${o.assumed?" (different units, assumed enough)":""}</small></span></div>`).join("")}</details></div>`:"")+'<button class="reset" style="margin-top:4px" data-r="1">Uncheck all</button>';
 G.innerHTML=subTabs+`<div class="gro-split"><div>${listCol}</div><div class="gro-side">${ctrlBox}</div></div>`;
@@ -1185,8 +1281,8 @@ else if(d.q!=null){const td=iso(new Date());S.gr=[[td,addD(td,6)],null,[td,S.pla
 else if(d.r){Object.keys(S.ca).forEach(unAdd);Object.keys(S.chk).forEach(k=>touchChk(k,false));S.chk={};touchList()}
 else return;
 save();g?render():(rg(),rp())});
-document.addEventListener("change",e=>{const t0=e.target;if(t0.dataset&&t0.dataset.ar){if(t0.dataset.ar==="approve")ADDR.approve=t0.checked;else ADDR[t0.dataset.ar]=t0.value;return}if(t0.dataset&&t0.dataset.ari!=null){const row=ADDR.ing[+t0.dataset.ari],f=t0.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+t0.value:t0.value;return}if(t0.dataset.lou!=null){const l=S.lo[+t0.dataset.lou],nu=String(t0.value||"").trim();if(l&&nu&&nu!==l.u){const oldK=pkey(l),info=getLoInfo(l),oldU=l.u,convQ=same(l.n,oldU,nu)?cx(l.n,l.q,oldU,nu):null;if(S.loMeta)delete S.loMeta[oldK];l.u=nu;if(convQ!=null&&convQ>0){if(CONT_MAP[nu]&&!CONT_MAP[oldU]&&convQ<0.5)l.q=1;else l.q=Math.max(0.05,Math.round(convQ*100)/100)}touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:info.exp});mergePantry();save();rg();rp();setSt("Unit updated to "+nu)}return}if(t0.dataset.loz!=null){const l=S.lo[+t0.dataset.loz];if(l){const info=getLoInfo(l),nz=t0.value;touchLo(l.n,l.u,{z:nz,sl:nz==="freezer"?"long":info.sl,exp:info.exp});save();render();setSt("Moved to "+ZONES[nz])}return}if(t0.dataset.loexp!=null){const l=S.lo[+t0.dataset.loexp];if(l){const info=getLoInfo(l);touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:t0.value||""});save();render()}return}if(t0.id==="gro-add-sel"){const rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){if(!S.groExtra)S.groExtra=[];if(!S.groExtra.includes(rid))S.groExtra.push(rid);touchList();save();render()}return}if(t0.dataset.calRepl!=null){const x=+t0.dataset.calRepl,rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]&&S.plan[x]!=null){S.plan[x]=rid;if(!S.ap.includes(rid))S.ap.push(rid);touchMenu(false);touchList();save();render();setSt("Updated dinner")}return}if(t0.dataset.calAdd2){const d0=t0.dataset.calAdd2,rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:d0,s:rndSn(),lk:false,dn:false,s2:true});fromE(E0);if(!S.ap.includes(rid))S.ap.push(rid);touchMenu(false);touchList();save();render();setSt("Added 2nd dinner")}return}if(t0.dataset.assignDin){const rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:t0.dataset.assignDin,s:rndSn(),lk:false,dn:false});fromE(E0);if(!S.ap.includes(rid))S.ap.push(rid);touchMenu(false);touchList();save();render()}return}if(t0.dataset.mslot){const sl=t0.dataset.mslot,d0=t0.dataset.d,v=t0.value===""?null:+t0.value;if(!S.dayMeals)S.dayMeals={};if(!S.dayMeals[d0])S.dayMeals[d0]={};if(v==null)delete S.dayMeals[d0][sl];else S.dayMeals[d0][sl]=v;touchMenu(false);touchList();save();render();return}if(t0.dataset.ph){phGo(t0.dataset.ph,t0.files&&t0.files[0]);t0.value="";return}if(t0.dataset.pq!=null){const l=S.lo[+t0.dataset.pq],v=+t0.value;if(l){if(v>0){l.q=Math.round(v*100)/100;touchLo(l.n,l.u)}else{if(S.loMeta)delete S.loMeta[pkey(l)];S.lo.splice(+t0.dataset.pq,1);touchLo()}}save();rg();rp();return}if(t0.id==="lon"){const u=defaultPanUnit(t0.value);if(u)document.getElementById("lou").value=u;return}if(t0.id==="sd"&&t0.value){const od=S.end?dd(S.start,S.end):13;S.start=t0.value;S.end=addD(S.start,Math.max(0,od));touchMenu(false);save();render();return}if(t0.id==="ed"&&t0.value){if(t0.value>=S.start){S.end=t0.value;touchMenu(false)}save();render();return}if(t0.dataset.cx!=null){const l=S.cl[+t0.dataset.cx];l.x=t0.value===""?null:+t0.value;l.d=l.x==null?"":dt(l.x);touchMenu(false);save();render();return}if(t0.dataset.mv!=null){if(t0.value!==""){const x=+t0.dataset.mv,y=+t0.value;[S.plan[x],S.plan[y]]=[S.plan[y],S.plan[x]];touchMenu(false);save();render()}return}if(t0.dataset.dx!=null){S.ds[t0.dataset.dx]=t0.value;touchMenu(false);save();render();return}const y=e.target.dataset.y;if(!y)return;if(e.target.checked){touchChk(y,true);const o=LG.find(z=>z.y===y);if(o){const ps=o.parts.map(p=>({n:o.n,u:p.u,q:Math.round(p.q*10)/10}));ps.forEach(p=>addLo(p.n,p.q,p.u));S.ca[y]=ps}}else{touchChk(y,false);unAdd(y);touchLo()}touchList();save();const t=scrollY;rg();rp();scrollTo(0,t)});
-document.addEventListener("input",e=>{const t=e.target;if(t.id==="rq"){RQ=t.value;rb();const q=document.getElementById("rq");q.focus();q.setSelectionRange(q.value.length,q.value.length);return}if(t.id==="bud"){S.bud=t.value;save();return}if(t.dataset&&t.dataset.ar){ADDR[t.dataset.ar]=t.value;return}if(t.dataset&&t.dataset.ari!=null){const row=ADDR.ing[+t.dataset.ari],f=t.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+t.value:t.value}});
+document.addEventListener("change",e=>{const t0=e.target;if(t0.dataset&&t0.dataset.ar){if(t0.dataset.ar==="approve")ADDR.approve=t0.checked;else ADDR[t0.dataset.ar]=t0.value;return}if(t0.dataset&&t0.dataset.ari!=null){const row=ADDR.ing[+t0.dataset.ari],f=t0.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+t0.value:t0.value;return}if(t0.dataset.lou!=null){const l=S.lo[+t0.dataset.lou],nu=String(t0.value||"").trim();if(l&&nu&&nu!==l.u){const oldK=pkey(l),info=getLoInfo(l),oldU=l.u,convQ=same(l.n,oldU,nu)?cx(l.n,l.q,oldU,nu):null;if(S.loMeta)delete S.loMeta[oldK];l.u=nu;if(convQ!=null&&convQ>0){if(CONT_MAP[nu]&&!CONT_MAP[oldU]&&convQ<0.5)l.q=1;else l.q=Math.max(0.05,Math.round(convQ*100)/100)}touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:info.exp});mergePantry();save();rg();rp();setSt("Unit updated to "+nu)}return}if(t0.dataset.loz!=null){const l=S.lo[+t0.dataset.loz];if(l){const info=getLoInfo(l),nz=t0.value;touchLo(l.n,l.u,{z:nz,sl:nz==="freezer"?"long":info.sl,exp:info.exp});save();render();setSt("Moved to "+ZONES[nz])}return}if(t0.dataset.loexp!=null){const l=S.lo[+t0.dataset.loexp];if(l){const info=getLoInfo(l);touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:t0.value||""});save();render()}return}if(t0.id==="gro-add-sel"){const rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){if(!S.groExtra)S.groExtra=[];if(!S.groExtra.includes(rid))S.groExtra.push(rid);touchList();save();render()}return}if(t0.dataset.calRepl!=null){const x=+t0.dataset.calRepl,rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]&&S.plan[x]!=null){S.plan[x]=rid;if(!S.ap.includes(rid))S.ap.push(rid);touchMenu(false);touchList();save();render();setSt("Updated dinner")}return}if(t0.dataset.calAdd2){const d0=t0.dataset.calAdd2,rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:d0,s:rndSn(),lk:false,dn:false,s2:true});fromE(E0);if(!S.ap.includes(rid))S.ap.push(rid);touchMenu(false);touchList();save();render();setSt("Added 2nd dinner")}return}if(t0.dataset.assignDin){const rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:t0.dataset.assignDin,s:rndSn(),lk:false,dn:false});fromE(E0);if(!S.ap.includes(rid))S.ap.push(rid);touchMenu(false);touchList();save();render()}return}if(t0.dataset.mslot){const sl=t0.dataset.mslot,d0=t0.dataset.d,v=t0.value===""?null:+t0.value;if(!S.dayMeals)S.dayMeals={};if(!S.dayMeals[d0])S.dayMeals[d0]={};if(v==null)delete S.dayMeals[d0][sl];else S.dayMeals[d0][sl]=v;touchMenu(false);touchList();save();render();return}if(t0.dataset.ph){phGo(t0.dataset.ph,t0.files&&t0.files[0]);t0.value="";return}if(t0.dataset.pq!=null){const l=S.lo[+t0.dataset.pq],v=+t0.value;if(l){if(v>0){l.q=Math.round(v*100)/100;touchLo(l.n,l.u)}else{if(S.loMeta)delete S.loMeta[pkey(l)];S.lo.splice(+t0.dataset.pq,1);touchLo()}}save();rg();rp();return}if(t0.id==="lon"){const u=defaultPanUnit(t0.value);if(u)document.getElementById("lou").value=u;return}if(t0.id==="sd"&&t0.value){const od=S.end?dd(S.start,S.end):13;S.start=t0.value;S.end=addD(S.start,Math.max(0,od));touchMenu(false);save();render();return}if(t0.id==="ed"&&t0.value){if(t0.value>=S.start){S.end=t0.value;touchMenu(false)}save();render();return}if(t0.dataset.cx!=null){const l=S.cl[+t0.dataset.cx];l.x=t0.value===""?null:+t0.value;l.d=l.x==null?"":dt(l.x);touchMenu(false);save();render();return}if(t0.dataset.mv!=null){if(t0.value!==""){const x=+t0.dataset.mv,y=+t0.value;[S.plan[x],S.plan[y]]=[S.plan[y],S.plan[x]];touchMenu(false);save();render()}return}if(t0.dataset.dx!=null){S.ds[t0.dataset.dx]=t0.value;touchMenu(false);save();render();return}const rawY=e.target.dataset.y;if(!rawY)return;const o=LG.find(z=>z.y===rawY||z.n===rawY||cn(z.n)===cn(rawY));const y=o?o.y:rawY;if(e.target.checked){touchChk(y,true);if(o){const ps=o.parts.map(p=>({n:o.n,u:p.u,q:Math.max(0.05,Math.round(p.q*100)/100)}));ps.forEach(p=>addLo(p.n,p.q,p.u));S.ca[y]=ps;setSt(`Added ${o.n} to Pantry`)}}else{touchChk(y,false);unAdd(y);touchLo();if(o)setSt(`Removed ${o.n} from Pantry`)}touchList();save();const t=scrollY;rg();rp();scrollTo(0,t)});
+document.addEventListener("input",e=>{const t=e.target;if(t.id==="rq"){RQ=t.value;rb();const q=document.getElementById("rq");q.focus();q.setSelectionRange(q.value.length,q.value.length);return}if(t.id==="bud"){S.bud=t.value;save();return}if(t.dataset&&t.dataset.ar){if(t.dataset.ar==="approve")ADDR.approve=t.checked;else ADDR[t.dataset.ar]=t.value;return}if(t.dataset&&t.dataset.ari!=null){const row=ADDR.ing[+t.dataset.ari],f=t.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+t.value:t.value}});
 const PRL=["Chicken","Beef","Pork","Seafood","Vegetable"],CUISINES=["Filipino","Japanese","Korean","Thai","Chinese","Italian","Western","Mexican","Indian","Vietnamese","Mediterranean","Other"],E=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const rcOf=d=>({n:d.n,c:d.c,p:d.p,t:d.t,a:d.a||"",src:d.src||"",srcName:d.srcName||"",i:d.i,s:d.s});
 function rebuildGen(){D.length=BASE;S.gen.forEach(d=>{d.i.forEach(x=>{NU[x[0]]=x[2]});D.push(d)})}
@@ -1224,12 +1320,19 @@ const low=name.toLowerCase(),cat=/salmon|tuna|bangus|fish|shrimp|squid|prawn/.te
 const cost=cat==="M"||cat==="S"?Math.max(30,Math.round((u==="g"?qFinal*0.4:qFinal*55))):cat==="P"?Math.max(10,Math.round(qFinal*12)):Math.max(8,Math.round(qFinal*10));
 return{n:name,q:qFinal,u,c:cost,k:cat}}
 function parsePastedIngredients(){
+syncAddrFromDom();
 const raw=String(ADDR.paste||"").trim();if(!raw){ADDR.msg="Paste at least one ingredient line first.";renderAddRecipe();return}
 const scale=2/Math.max(1,+ADDR.sourceServings||2);
 const rows=raw.split(/\r?\n/).map(l=>clientParseIngLine(l,scale)).filter(Boolean);
 if(!rows.length){ADDR.msg="Couldn't detect ingredients. Try one ingredient per line (e.g. 500 g chicken thighs).";renderAddRecipe();return}
 ADDR.ing=ADDR.ing.concat(rows);ADDR.paste="";ADDR.showPaste=false;ADDR.msg=`Parsed ${rows.length} ingredient${rows.length>1?"s":""} (scaled for 2 pax). Review below and save.`;renderAddRecipe()}
+function syncAddrFromDom(){
+const p=document.getElementById("addrp");if(!p)return;
+p.querySelectorAll("[data-ar]").forEach(el=>{const k=el.dataset.ar;if(!k)return;if(k==="approve")ADDR.approve=!!el.checked;else ADDR[k]=el.value});
+p.querySelectorAll("[data-ari]").forEach(el=>{const row=ADDR.ing[+el.dataset.ari],f=el.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+el.value:el.value});
+}
 async function fetchRecipeUrl(){
+syncAddrFromDom();
 const u=String(ADDR.url||"").trim();if(!u){ADDR.msg="Paste a recipe link first (e.g. from RecipeTin Eats, Panlasang Pinoy, Marion's Kitchen, or BBC Good Food).";renderAddRecipe();return}
 if(ADDR.busy)return;ADDR.busy=true;ADDR.msg="Reading factual ingredients from link…";ADDR.showPaste=false;renderAddRecipe();
 try{
@@ -1246,9 +1349,11 @@ if(res&&res.ok&&res.recipe){
 }}catch(e){ADDR.showPaste=true;ADDR.msg=(e&&e.message)||"Couldn't fetch that link. Paste the ingredients below instead."}
 finally{ADDR.busy=false;renderAddRecipe()}}
 function saveAddedRecipe(){
+syncAddrFromDom();
 const name=String(ADDR.n||"").trim();
 if(!name){ADDR.msg="Please enter a recipe title.";renderAddRecipe();return}
-if(D.some(d=>d.n.toLowerCase()===name.toLowerCase())){ADDR.msg="A recipe with that name already exists in your library.";renderAddRecipe();return}
+const escName=E(name).toLowerCase();
+if(D.some(d=>d.n.toLowerCase()===name.toLowerCase()||d.n.toLowerCase()===escName)){ADDR.msg="A recipe with that name already exists in your library.";renderAddRecipe();return}
 const ings=ADDR.ing.filter(r=>r&&String(r.n||"").trim()&&+r.q>0).map(r=>[fixName(String(r.n).trim()),+r.q,String(r.u||"pcs").trim()||"pcs",Math.max(0,Math.round(+r.c||10)),CAT[r.k]?r.k:"K"]);
 if(!ings.length){ADDR.msg="Add at least one ingredient before saving.";renderAddRecipe();return}
 const src=safeHttpUrl(ADDR.url);
@@ -1260,7 +1365,7 @@ if(!added){ADDR.msg="Could not save recipe. Check title and ingredients.";render
 const newIdx=D.length-1;
 if(ADDR.approve){if(!S.ap.includes(newIdx))S.ap.push(newIdx);touchAp(D[newIdx].n,true);D[newIdx].apBy=actorName();D[newIdx].apAt=new Date().toISOString()}
 const pi=dishPhotoInfo(newIdx);queueWebPhoto(pi.slug,pi.queryName,D[newIdx].c);
-ADDR.open=false;save();render();setSt(`Saved "${name}" to Recipes`)}
+ADDR.open=false;save();render();setSt(`Saving "${name}"…`);push()}
 function renderAddRecipe(){
 const el=document.getElementById("addrm"),p=document.getElementById("addrp");if(!el||!p)return;el.hidden=!ADDR.open;if(!ADDR.open)return;
 const hasPreview=ADDR.mode==="manual"||ADDR.ing.length>0||ADDR.n||ADDR.showPaste;
