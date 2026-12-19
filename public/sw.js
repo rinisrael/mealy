@@ -1,4 +1,4 @@
-const CACHE_NAME = "mealy-static-v12";
+const CACHE_NAME = "mealy-static-v13";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/icon.svg",

@@ -683,15 +683,16 @@ async function sb(m,path,body,extra,opts={}){
     if(canKeepalive)fetchOpts.keepalive=true;
     return fetch(SB+path,fetchOpts);
   };
-  let useAuth=!(SB_ANON_FALLBACK&&m!=="GET"&&AUTH_USER_ID);
+  let useAuth=!(SB_ANON_FALLBACK&&AUTH_USER_ID);
+  if(extra&&extra.Authorization)useAuth=true;
   let r=await req(useAuth,false);
   if(r.status===401&&useAuth&&sbClient)r=await req(true,true);
-  if(!r.ok&&useAuth&&(r.status===401||r.status===403)&&AUTH_USER_ID&&CURRENT_SESSION){
+  if(!r.ok&&useAuth&&(r.status===401||r.status===403)&&((AUTH_USER_ID&&CURRENT_SESSION)||(extra&&extra.Authorization))){
     const errTxt=await r.text().catch(()=>"");
     if(/42501|row-level security|permission denied|jwt/i.test(errTxt)||r.status===403){
       const r2=await req(false,false);
       if(r2.ok){
-        if(m!=="GET")SB_ANON_FALLBACK=true;
+        if(AUTH_USER_ID)SB_ANON_FALLBACK=true;
         const t2=await r2.text();return t2?JSON.parse(t2):null;
       }
       throw new Error(r.status+" "+errTxt.slice(0,160));
@@ -699,7 +700,23 @@ async function sb(m,path,body,extra,opts={}){
     throw new Error(r.status+" "+errTxt.slice(0,160));
   }
   if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,160));
-  const t=await r.text();return t?JSON.parse(t):null;
+  const t=await r.text();
+  const parsed=t?JSON.parse(t):null;
+  // If authenticated GET silently returned [] because RLS only has anon policies, probe anon once.
+  if(m==="GET"&&useAuth&&!SB_ANON_FALLBACK&&Array.isArray(parsed)&&parsed.length===0&&/^(app_state|pantry|recipes|photos)\b/.test(path)){
+    try{
+      const r2=await req(false,false);
+      if(r2.ok){
+        const t2=await r2.text();
+        const p2=t2?JSON.parse(t2):null;
+        if(Array.isArray(p2)&&p2.length>0){
+          if(AUTH_USER_ID)SB_ANON_FALLBACK=true;
+          return p2;
+        }
+      }
+    }catch(e){}
+  }
+  return parsed;
 }
 function setSt(t,err){let d=document.getElementById("sv");if(!d){d=document.createElement("div");d.id="sv";d.setAttribute("role","status");document.body.appendChild(d)}d.textContent=t;d.style.background=err?"var(--mg)":"var(--card)";d.style.color=err?"var(--mgx)":"var(--mute)";d.style.border="1px solid var(--line)";d.style.opacity=t?1:0}
 const pkey=l=>plainStr(l.n)+"|"+plainStr(l.u),rst=i=>S.rj.includes(i)?"rejected":S.ap.includes(i)?"approved":"pending",stRest=()=>{const o=Object.assign({},S);delete o.lo;delete o.gen;delete o._dirty;delete o._loTouched;delete o._rcTouched;return o};
@@ -838,6 +855,7 @@ async function load(){
     sb("GET","photos?select=slug,data_url,updated_at").catch(()=>[])
   ]);
   if(st&&st[0]&&st[0].value&&typeof st[0].value==="object"){Object.assign(S,st[0].value);SYN.st=JSON.stringify(stRest())}
+  window._SB_ST_LOADED=!!(st&&st[0]&&st[0].value);
   if(!S.loMeta||typeof S.loMeta!=="object")S.loMeta={};
   if(!S.apMeta||typeof S.apMeta!=="object")S.apMeta={};
   if(!S.rjMeta||typeof S.rjMeta!=="object")S.rjMeta={};
@@ -943,7 +961,7 @@ if(otpMsg){otpMsg.hidden=!OTP_MSG;otpMsg.textContent=OTP_MSG}
 if(otpSend)otpSend.disabled=AUTH_LOADING||OTP_BUSY;
 if(otpGo)otpGo.disabled=AUTH_LOADING||OTP_BUSY;
 const inIframe=(()=>{try{return window.self!==window.top}catch(e){return true}})();
-if(tabLink){tabLink.hidden=!inIframe;if(inIframe)tabLink.href=window.location.origin+"/"}
+if(tabLink){tabLink.hidden=!inIframe;if(inIframe)tabLink.href=appBaseUrl()}
 noteEl.hidden=!inIframe;
 if(inIframe)noteEl.textContent="Google blocks sign-in inside embedded frames. Open in a new tab or use the email code sign-in above.";
 return}
@@ -984,7 +1002,7 @@ AUTH_ERROR="";OTP_MSG="";AUTH_SIGNING_IN=true;renderAuth();
 try{
 const client=await ensureSupabase();
 if(!client){AUTH_ERROR="Authentication library failed to load. Check your connection and tap Retry.";AUTH_SIGNING_IN=false;renderAuth();return}
-const redirectTo=window.location.origin+"/";
+const redirectTo=appBaseUrl();
 const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo,queryParams:{prompt:"select_account"}}});
 if(error){AUTH_ERROR=(error.message||"Could not start Google sign-in.")+" You can also sign in with an email code below.";AUTH_SIGNING_IN=false;renderAuth()}
 }catch(e){AUTH_ERROR="Could not start Google sign-in. Try signing in with an email code below.";AUTH_SIGNING_IN=false;renderAuth()}
@@ -997,7 +1015,7 @@ AUTH_ERROR="";OTP_MSG="Sending sign-in code…";OTP_BUSY=true;renderAuth();
 try{
 const client=await ensureSupabase();
 if(!client){AUTH_ERROR="Authentication library failed to load.";OTP_MSG="";return}
-const {error}=await client.auth.signInWithOtp({email:em,options:{shouldCreateUser:true,emailRedirectTo:window.location.origin+"/"}});
+const {error}=await client.auth.signInWithOtp({email:em,options:{shouldCreateUser:true,emailRedirectTo:appBaseUrl()}});
 if(error){AUTH_ERROR=error.message||"Could not send sign-in code.";OTP_MSG="";return}
 OTP_SENT=true;OTP_MSG="Check your inbox for the 6-digit code (or tap the link in the email).";
 }catch(e){AUTH_ERROR="Could not send sign-in code right now.";OTP_MSG=""}
@@ -1025,6 +1043,7 @@ AUTH_ERROR="";OTP_SENT=false;OTP_MSG="";SYN.lo={};SYN.rc={};SYN.ph={};SYN.st="";
 if(sbClient){try{await sbClient.auth.signOut()}catch(e){}}
 await handleSession(null);
 }
+const appBaseUrl=()=>window.location.origin+window.location.pathname.replace(/index\.html$/i,"").replace(/\/?$/,"/");
 function cleanAuthUrl(){
 try{
 const u=new URL(window.location.href);
@@ -1130,7 +1149,7 @@ if(DIRTY||needsPush){DIRTY=true;push()}else{lsSet(LSK,S)}
 setTimeout(()=>{if(typeof pumpDishPhotosBatch==="function")pumpDishPhotosBatch()},400);
 }catch(e){if(localSaved&&typeof localSaved==="object"){Object.assign(S,localSaved);rebuildGen()}LOCAL=true;READY=true;mig();compact();render();overlay("");setSt("Local mode (cloud sync unreachable)")}}
 document.addEventListener("visibilitychange",()=>{if(!READY)return;if(document.hidden){flush();return}if(DIRTY){push();return}if(!LOCAL&&Date.now()-LAST_SYNC_AT>6000)pullRemote(true);else{compact();render()}});
-addEventListener("online",()=>{if(!READY)return;if(LOCAL){LOCAL=false;startLiveSync()}if(DIRTY)push();else pullRemote(true,"Back online · Synced")});
+addEventListener("online",()=>{if(!READY)return;if(LOCAL){LOCAL=false;startLiveSync();if(!window._SB_ST_LOADED){boot();return}}if(DIRTY&&window._SB_ST_LOADED)push();else pullRemote(true,"Back online · Synced")});
 addEventListener("pagehide",flush);
 addEventListener("beforeunload",e=>{if(READY&&(DIRTY||BUSY)){flush();e.preventDefault();e.returnValue=""}});
 
@@ -1347,7 +1366,108 @@ const itemEmoji=(n,k)=>{const e=IE.find(([r])=>r.test(n));if(e)return e[1];retur
 const itemThumbHtml=(n)=>{const ky=cn(n),u=ITEM_IMG[ky];if(u&&validImgStr(u))return `<img class="ithumb" data-ith="${E(ky)}" src="${E(u)}" referrerpolicy="no-referrer" alt="" onerror="itemImgErr(this,'${E(ky)}')">`;return `<span class="ithumb-ph" data-ith="${E(ky)}" aria-hidden="true"></span>`};
 function itemImgErr(el,ky){if(!el)return;ITEM_IMG[ky]="";const sp=document.createElement("span");sp.className="ithumb-ph";sp.dataset.ith=ky;sp.setAttribute("aria-hidden","true");el.replaceWith(sp)}
 function applyItemThumbDOM(ky,url){if(!url||!validImgStr(url))return;document.querySelectorAll('[data-ith]').forEach(el=>{if(el.dataset.ith!==ky)return;if(el.tagName==="IMG"){el.src=url;return}const im=document.createElement("img");im.className="ithumb";im.dataset.ith=ky;im.src=url;im.setAttribute("referrerpolicy","no-referrer");im.setAttribute("onerror",`itemImgErr(this,'${ky.replace(/'/g,"")}')`);im.alt="";el.replaceWith(im)})}
-async function pumpItemThumbs(names){if(!AUTH_USER_ID||!Array.isArray(names)||!names.length)return;const todo=[];const seen=new Set();names.forEach(n=>{const ky=cn(n);if(!ky||ky==="skip"||seen.has(ky)||ITEM_IMG[ky]!==undefined||ITEM_INFLIGHT.has(ky))return;seen.add(ky);todo.push({n,ky});ITEM_INFLIGHT.add(ky)});if(!todo.length)return;for(let i=0;i<todo.length;i+=25){const chunk=todo.slice(i,i+25);try{const res=await apiFetch("/api/item-photos",{method:"POST",body:JSON.stringify({items:chunk.map(c=>c.n)})});const urls=(res&&res.urls)||{};let changed=false;chunk.forEach(c=>{const u=urls[c.n]||"";if(u&&validImgStr(u)){ITEM_IMG[c.ky]=u;changed=true;applyItemThumbDOM(c.ky,u)}else{ITEM_IMG[c.ky]=""}});if(changed){const persist={};Object.entries(ITEM_IMG).forEach(([k,v])=>{if(v&&validImgStr(v))persist[k]=v});lsSet(LIK,persist)}}catch(e){}finally{chunk.forEach(c=>ITEM_INFLIGHT.delete(c.ky))}}}
+let CLIENT_API_STATIC=false;
+const CL_ITEM_ALIASES={"baguio beans":"green beans","siling labuyo":"bird's eye chili","siling haba":"chili pepper","kangkong":"water spinach","pechay":"bok choy","sayote":"chayote","kalabasa":"kabocha squash","malunggay":"moringa","calamansi":"calamondin","sinigang mix":"tamarind","bihon":"rice vermicelli","all-purpose cream":"heavy cream","rice":"white rice"};
+const CL_MEALDB_ITEM={"beef sirloin":["Beef"],"beef":["Beef"],"ground beef":["Minced Beef","Beef"],"beef tapa":["Beef"],"pork chops":["Pork Chops","Pork"],"pork ribs":["Pork"],"pork loin":["Pork"],"pork belly":["Pork Belly","Pork"],"pork":["Pork"],"ground pork":["Pork"],"chicken thighs":["Chicken Thighs","Chicken"],"chicken breast":["Chicken Breast","Chicken"],"chicken":["Chicken"],"chicken broth cube":["Chicken Stock Cube","Chicken Stock"],"salmon fillet":["Salmon"],"white fish fillet":["White Fish","Cod","Tilapia"],"shrimp":["King Prawns","Prawns"],"cooked shrimp":["King Prawns","Prawns"],"squid":["Squid"],"eggs":["Egg"],"egg":["Egg"],"garlic":["Garlic"],"onion":["Onion"],"red onion":["Red Onion","Onion"],"spring onion":["Spring Onions"],"shallots":["Shallots"],"tomatoes":["Tomatoes","Tomato"],"cherry tomatoes":["Cherry Tomatoes","Tomatoes"],"potatoes":["Potatoes"],"sweet potato":["Sweet Potatoes"],"carrots":["Carrots"],"broccoli":["Broccoli"],"cauliflower":["Cauliflower"],"cabbage":["Cabbage"],"lettuce":["Lettuce"],"salad greens":["Lettuce"],"spinach":["Spinach"],"asparagus":["Asparagus"],"cucumber":["Cucumber"],"radish":["Radish"],"bell pepper":["Red Pepper","Bell Pepper"],"green beans":["Green Beans"],"baguio beans":["Green Beans"],"green peas":["Peas"],"bok choy":["Pak Choi"],"pechay":["Pak Choi"],"button mushrooms":["Mushrooms"],"oyster mushrooms":["Mushrooms"],"shiitake mushrooms":["Shiitake Mushrooms","Mushrooms"],"avocado":["Avocado"],"lemon":["Lemon"],"lime":["Lime"],"calamansi":["Lime"],"lemongrass":["Lemongrass"],"ginger":["Ginger"],"basil":["Basil"],"parsley":["Parsley"],"corn on the cob":["Sweetcorn"],"chili pepper":["Red Chilli"],"chili flakes":["Chilli Powder"],"siling labuyo":["Red Chilli"],"siling haba":["Green Chilli"],"soy sauce":["Soy Sauce"],"oyster sauce":["Oyster Sauce"],"fish sauce":["Fish Sauce"],"sesame oil":["Sesame Oil"],"olive oil":["Olive Oil"],"peanut butter":["Peanut Butter"],"honey":["Honey"],"ketchup":["Tomato Ketchup"],"mayonnaise":["Mayonnaise"],"butter":["Butter"],"milk":["Milk"],"heavy cream":["Heavy Cream","Double Cream"],"all-purpose cream":["Heavy Cream","Double Cream"],"evaporated milk":["Evaporated Milk"],"plain yogurt":["Yogurt"],"cheddar cheese":["Cheddar Cheese"],"mozzarella":["Mozzarella"],"grated parmesan":["Parmesan"],"coconut milk":["Coconut Milk"],"coconut cream":["Coconut Cream"],"cornstarch":["Cornstarch"],"flour":["Plain Flour"],"brown sugar":["Brown Sugar"],"curry powder":["Curry Powder"],"tamarind":["Tamarind Paste"],"sinigang mix":["Tamarind Paste"],"spaghetti":["Spaghetti"],"penne":["Penne Rigate"],"egg noodles":["Egg Noodles"],"rice vermicelli":["Rice Noodles"],"white rice":["Rice"],"rice":["Rice"],"firm tofu":["Tofu"],"tofu":["Tofu"],"pita bread":["Pita Bread"],"tortilla":["Tortillas"],"tortillas":["Tortillas"],"sliced bread":["Bread"],"baguette":["Bread"],"breadcrumbs":["Breadcrumbs"],"panko breadcrumbs":["Panko Breadcrumbs","Breadcrumbs"],"bacon":["Bacon"],"ham":["Ham"],"chickpeas":["Chickpeas"],"pineapple":["Pineapple"],"pineapple tidbits":["Pineapple"],"mango":["Mango"],"ripe mango":["Mango"],"basil pesto":["Pesto"],"basil pesto jar":["Pesto"],"hoisin sauce":["Hoisin Sauce"],"zucchini":["Zucchini"],"chives":["Chives"],"turmeric":["Turmeric"]};
+const CL_DISH_HINTS={"sinigang na tuna":["Tuna Sinigang","Sinigang"],"tuna sinigang":["Tuna Sinigang","Sinigang"],"sinigang na bangus":["Sinigang na Bangus","Sinigang"],"bangus sinigang":["Sinigang na Bangus","Sinigang"],"sinigang na pork":["Pork Sinigang","Sinigang na baboy","Sinigang"],"pork sinigang":["Pork Sinigang","Sinigang na baboy","Sinigang"],"sinigang na baboy":["Sinigang na baboy","Pork Sinigang","Sinigang"],"sinigang na shrimp":["Sinigang na hipon","Shrimp Sinigang","Sinigang"],"shrimp sinigang":["Sinigang na hipon","Shrimp Sinigang","Sinigang"],"sinigang na hipon":["Sinigang na hipon","Sinigang"],"sinigang na beef":["Sinigang na baka","Sinigang"],"beef sinigang":["Sinigang na baka","Sinigang"],"sinigang na baka":["Sinigang na baka","Sinigang"],"chicken tinola":["Tinola","Chicken tinola"],"bistek tagalog with mashed potato":["Bistek","Bistek Tagalog"],"ginataang kalabasa with tofu":["Ginataang kalabasa","Ginataan"],"adobong atay ng manok":["Philippine adobo","Chicken adobo"],"malapot na pininyahang manok":["Pininyahang manok","Pineapple chicken"],"pork katsu with cabbage slaw":["Tonkatsu","Pork katsu"],"thai basil beef with fried egg":["Pad krapow","Thai basil beef"],"beef bulgogi with kimchi":["Bulgogi","Beef bulgogi"],"aglio e olio with shrimp":["Spaghetti aglio e olio","Garlic shrimp pasta"],"garlic butter shrimp pasta":["Garlic shrimp pasta","Shrimp scampi"],"creamy mushroom pasta":["Mushroom pasta","Fettuccine Alfredo"],"tofu and veggie stir-fry noodles":["Chow mein","Vegetable stir fry noodles"],"steamed lemongrass-lime fish":["Steamed fish","Thai steamed fish"],"no-bake lasagna":["Lasagna","Beef lasagna"],"chinese beef stir fry with pechay":["Beef stir fry","Chinese beef stir fry"]};
+const CL_BAD_IMG=/(logo|icon|flag|map|diagram|coat_of_arms|signature|chart|graph|silhouette|emblem|banner|placeholder|illustration|drawing|sketch|clipart|clip_art|cartoon|vector|infographic|nutrition|schematic|engraving|watercolor|painting|artwork|botanical|herbarium|lithograph|woodcut|botany|flora|stamp|coin|poster|packaging|plate_|figure_|comic|emoji|hand[-_]?drawn|rendering|pixel|coronavirus|pandemic|landmark|school_children|church|building|street|plaza|festival|portrait|statue|bridge|highway|hospital|municipality|hall|park|cathedral)/i;
+const clTitle=s=>String(s||"").trim().split(/\s+/).filter(Boolean).map(w=>w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()).join(" ");
+const clCleanItemBase=n=>String(n||"").toLowerCase().split(",")[0].replace(/\(.*?\)/g," ").replace(/\b(uncooked|thin sliced|thin-sliced|canned|frozen|grated|plain|firm|dried|mixed|cooking|all-purpose|small pack|jar|fresh|ripe|boiled|regular|quick|chopped|sliced|diced|minced|peeled)\b/g," ").replace(/\s+/g," ").trim();
+function probeImgUrl(url){return new Promise(res=>{const im=new Image();const tm0=setTimeout(()=>{im.src="";res("")},3500);im.referrerPolicy="no-referrer";im.onload=()=>{clearTimeout(tm0);res(im.naturalWidth>20?url:"")};im.onerror=()=>{clearTimeout(tm0);res("")};im.src=url})}
+async function clientWikiPhotos(query,size=400,jpegOnly=false){try{const r=await fetch(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=${size}`);if(!r.ok)return[];const d=await r.json();const pages=Object.values((d&&d.query&&d.query.pages)||{});const out=[];pages.forEach(pg=>{const src=pg&&pg.thumbnail&&pg.thumbnail.source||"";const title=pg&&pg.title||"";if(!src||!validImgStr(src)||CL_BAD_IMG.test(src)||CL_BAD_IMG.test(title))return;if(jpegOnly&&!/\.(jpe?g|webp)(\?|$)/i.test(src))return;out.push({url:src,title,sourceUrl:pg.pageid?`https://en.wikipedia.org/?curid=${pg.pageid}`:""})});return out}catch(e){return[]}}
+async function clientResolveItemPhoto(name){
+  const rawLow=String(name||"").toLowerCase().split(",")[0].replace(/\(.*?\)/g," ").replace(/\s+/g," ").trim();
+  const base=clCleanItemBase(name),aliased=CL_ITEM_ALIASES[base]||"",cands=[];
+  const push=v=>{if(v&&!cands.includes(v))cands.push(v)};
+  if(CL_MEALDB_ITEM[rawLow])CL_MEALDB_ITEM[rawLow].forEach(push);
+  if(CL_MEALDB_ITEM[base])CL_MEALDB_ITEM[base].forEach(push);
+  if(aliased&&CL_MEALDB_ITEM[aliased])CL_MEALDB_ITEM[aliased].forEach(push);
+  if(base){push(clTitle(base));if(base.endsWith("s")&&base.length>3)push(clTitle(base.slice(0,-1)))}
+  if(aliased)push(clTitle(aliased));
+  for(const c of cands.slice(0,4)){
+    const u=`https://www.themealdb.com/images/ingredients/${encodeURIComponent(c)}-Small.png`;
+    const ok=await probeImgUrl(u);
+    if(ok)return ok;
+  }
+  const q=aliased||base||String(name||"").trim();
+  const w=await clientWikiPhotos(q,240,true);
+  return (w[0]&&w[0].url)||"";
+}
+async function clientResolveDishPhoto(name,cuisine="",protein="",offset=0){
+  const low=String(name||"").toLowerCase().trim(),hints=CL_DISH_HINTS[low]||[];
+  const queries=[...new Set([...hints,name,`${name} dish`].map(x=>String(x||"").trim()).filter(Boolean))];
+  const found=[],seen=new Set();
+  const add=it=>{if(it&&it.url&&validImgStr(it.url)&&!CL_BAD_IMG.test(it.url)&&!seen.has(it.url)){seen.add(it.url);found.push(it)}};
+  for(const q of queries.slice(0,3)){
+    try{
+      const r=await fetch(`https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(q)}`);
+      if(r.ok){const d=await r.json();(Array.isArray(d&&d.meals)?d.meals:[]).forEach(m=>{if(m&&m.strMealThumb)add({url:m.strMealThumb,title:m.strMeal||q,sourceUrl:`https://www.themealdb.com/meal/${m.idMeal}`})})}
+    }catch(e){}
+    if(found.length>offset)break;
+  }
+  if(found.length<=offset){
+    for(const q of queries.slice(0,3)){
+      const w=await clientWikiPhotos(q,600,false);
+      w.forEach(add);
+      if(found.length>offset)break;
+    }
+  }
+  if(!found.length)return null;
+  return found[offset%found.length];
+}
+function clInferProtein(name,ings){const hay=(String(name||"")+" "+(Array.isArray(ings)?ings.map(x=>x[0]).join(" "):"")).toLowerCase();if(/salmon|tuna|bangus|fish|cod|tilapia|shrimp|prawn|squid|crab|mussel|clam|seafood/.test(hay))return"Seafood";if(/pork|bacon|ham|ribs|chorizo|sausage|lard|belly/.test(hay))return"Pork";if(/beef|steak|sirloin|brisket|oxtail|ground beef|minced beef/.test(hay))return"Beef";if(/chicken|turkey|duck|hen/.test(hay))return"Chicken";return"Vegetable"}
+function clInferCuisine(area,name){const a=String(area||"").toLowerCase(),n=String(name||"").toLowerCase();if(a.includes("filipino")||/sinigang|adobo|tinola|bistek|kare|nilaga|menudo|caldereta|sisig|lumpia/.test(n))return"Filipino";if(a.includes("japan"))return"Japanese";if(a.includes("korea"))return"Korean";if(a.includes("thai"))return"Thai";if(a.includes("chin")||a.includes("malay"))return"Chinese";if(a.includes("ital"))return"Italian";if(a.includes("mexic"))return"Mexican";if(a.includes("india"))return"Indian";if(a.includes("viet"))return"Vietnamese";if(a.includes("greek")||a.includes("turk")||a.includes("moroc")||a.includes("egypt"))return"Mediterranean";if(a.includes("amer")||a.includes("brit")||a.includes("canad")||a.includes("french")||a.includes("irish")||a.includes("span"))return"Western";return"Other"}
+async function clientDiscoverRecipes(cuisine,protein,count,existingNames){
+  const existingSet=new Set((existingNames||[]).map(n=>plainStr(n).toLowerCase()).filter(Boolean));
+  const areaMap={filipino:"Filipino",japanese:"Japanese",korean:"Korean",thai:"Thai",chinese:"Chinese",italian:"Italian",mexican:"Mexican",indian:"Indian",vietnamese:"Vietnamese",mediterranean:"Greek",western:"British"};
+  const catMap={chicken:"Chicken",beef:"Beef",pork:"Pork",seafood:"Seafood",vegetable:"Vegetarian"};
+  const area=areaMap[String(cuisine||"").toLowerCase()],cat=catMap[String(protein||"").toLowerCase()];
+  const urls=[];
+  if(area)urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?a=${encodeURIComponent(area)}`);
+  if(cat)urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?c=${encodeURIComponent(cat)}`);
+  if(!urls.length){
+    const areas=["Filipino","Japanese","Thai","Italian","Chinese","Mexican","Indian","Vietnamese","Greek","Spanish","French","American"].sort(()=>Math.random()-0.5).slice(0,2);
+    const cats=["Chicken","Beef","Pork","Seafood","Vegetarian","Pasta"].sort(()=>Math.random()-0.5).slice(0,2);
+    areas.forEach(a=>urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?a=${encodeURIComponent(a)}`));
+    cats.forEach(c=>urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?c=${encodeURIComponent(c)}`));
+  }
+  const lists=await Promise.allSettled(urls.map(u=>fetch(u).then(r=>r.ok?r.json():null)));
+  const pool=[];lists.forEach(r=>{if(r.status==="fulfilled"&&Array.isArray(r.value&&r.value.meals))pool.push(...r.value.meals)});
+  const ids=[],seenIds=new Set();
+  pool.filter(m=>m&&m.idMeal&&m.strMeal&&!existingSet.has(plainStr(m.strMeal).toLowerCase())).sort(()=>Math.random()-0.5).forEach(m=>{if(ids.length<count+8&&!seenIds.has(m.idMeal)){seenIds.add(m.idMeal);ids.push(m.idMeal)}});
+  const details=await Promise.allSettled(ids.map(id=>fetch(`https://www.themealdb.com/api/json/v1/1/lookup.php?i=${encodeURIComponent(id)}`).then(r=>r.ok?r.json():null)));
+  const parseMeal=meal=>{
+    if(!meal||!meal.strMeal)return null;
+    const rawLines=[];
+    for(let k=1;k<=20;k++){const ing=String(meal[`strIngredient${k}`]||"").trim(),msr=String(meal[`strMeasure${k}`]||"").trim();if(ing)rawLines.push(msr?`${msr} ${ing}`:ing)}
+    const ings=rawLines.map(l=>clientParseIngLine(l,0.5)).filter(Boolean).map(x=>[x.n,x.q,x.u,x.c,x.k]);
+    if(ings.length<3)return null;
+    const steps=String(meal.strInstructions||"").replace(/\r/g,"\n").split(/\n+/).map(x=>x.replace(/^\s*(?:step\s*)?\d+[\).:\-\s]+/i,"").trim()).filter(x=>x.length>=12).slice(0,8);
+    const dishName=plainStr(meal.strMeal);
+    return{n:dishName,c:clInferCuisine(meal.strArea,dishName),p:clInferProtein(dishName,ings),t:35,i:ings,s:steps.length?steps:["Prepare all ingredients, cook protein until done, combine with sauce and vegetables, and serve warm."],img:validImgStr(meal.strMealThumb)?meal.strMealThumb:"",src:meal.strSource&&/^https?:\/\//i.test(meal.strSource)?meal.strSource:`https://www.themealdb.com/meal/${meal.idMeal}`,srcName:"TheMealDB"};
+  };
+  const out=[];
+  for(const d of details){
+    if(out.length>=count)break;
+    const rec=parseMeal(d.status==="fulfilled"&&d.value&&d.value.meals&&d.value.meals[0]);
+    if(!rec)continue;
+    const ky=rec.n.toLowerCase();if(existingSet.has(ky))continue;
+    if(protein&&rec.p.toLowerCase()!==protein.toLowerCase())continue;
+    existingSet.add(ky);out.push(rec);
+  }
+  if(out.length<count&&!cuisine&&!protein){
+    const randCalls=await Promise.allSettled(Array.from({length:Math.min(6,count-out.length+2)},()=>fetch("https://www.themealdb.com/api/json/v1/1/random.php").then(r=>r.ok?r.json():null)));
+    for(const d of randCalls){
+      if(out.length>=count)break;
+      const rec=parseMeal(d.status==="fulfilled"&&d.value&&d.value.meals&&d.value.meals[0]);
+      if(!rec)continue;
+      const ky=rec.n.toLowerCase();if(existingSet.has(ky))continue;
+      existingSet.add(ky);out.push(rec);
+    }
+  }
+  return out;
+}
+async function pumpItemThumbs(names){if(!AUTH_USER_ID||!Array.isArray(names)||!names.length)return;const todo=[];const seen=new Set();names.forEach(n=>{const ky=cn(n);if(!ky||ky==="skip"||seen.has(ky)||ITEM_IMG[ky]!==undefined||ITEM_INFLIGHT.has(ky))return;seen.add(ky);todo.push({n,ky});ITEM_INFLIGHT.add(ky)});if(!todo.length)return;const persistCache=()=>{const persist={};Object.entries(ITEM_IMG).forEach(([k,v])=>{if(v&&validImgStr(v))persist[k]=v});lsSet(LIK,persist)};for(let i=0;i<todo.length;i+=25){const chunk=todo.slice(i,i+25);try{let urls={};if(!CLIENT_API_STATIC){try{const res=await apiFetch("/api/item-photos",{method:"POST",body:JSON.stringify({items:chunk.map(c=>c.n)})});urls=(res&&res.urls)||{}}catch(apiErr){if(apiErr&&[404,405,501].includes(apiErr.status))CLIENT_API_STATIC=true;else throw apiErr}}if(CLIENT_API_STATIC){for(let j=0;j<chunk.length;j+=5){const sub=chunk.slice(j,j+5);const got=await Promise.all(sub.map(c=>clientResolveItemPhoto(c.n)));sub.forEach((c,idx)=>{urls[c.n]=got[idx]||""})}}let changed=false;chunk.forEach(c=>{const u=urls[c.n]||"";if(u&&validImgStr(u)){ITEM_IMG[c.ky]=u;changed=true;applyItemThumbDOM(c.ky,u)}else{ITEM_IMG[c.ky]=""}});if(changed)persistCache()}catch(e){}finally{chunk.forEach(c=>ITEM_INFLIGHT.delete(c.ky))}}}
 const dinDedKey=x=>D[S.plan[x]]?`din|${dt(x)}|${S.plan[x]}|${S.s2.includes(x)?2:1}`:"";
 function deductMeal(key,rawIngs,pax){if(!key||!Array.isArray(rawIngs))return 0;if(!S.deducted||typeof S.deducted!=="object")S.deducted={};if(S.deducted[key])return 0;const took=[];scaleIng(rawIngs,pax).forEach(([rn,rq,ru])=>{const n=AL[rn]||rn,u=UN[String(ru).toLowerCase()]||UN[ru]||ru;let rem=rq;for(let idx=S.lo.length-1;idx>=0&&rem>1e-6;idx--){const l=S.lo[idx];if(!nm(l.n,n)||!same(n,l.u,u))continue;const inP=cx(n,rem,u,l.u);if(!(inP>0))continue;const take=Math.min(l.q,Math.round(inP*100)/100);if(take>0){l.q=Math.round((l.q-take)*100)/100;took.push({n:l.n,u:l.u,q:take});rem=Math.max(0,rem-cx(n,take,l.u,u));if(l.q<=0.001){markLoPending("del",l.n,l.u,0);if(S.loMeta)delete S.loMeta[pkey(l)];S.lo.splice(idx,1)}else{touchLo(l.n,l.u);markLoPending("set",l.n,l.u,l.q)}}}});S.deducted[key]=took;return took.length}
 function restoreMeal(key){if(!key||!S.deducted||!Array.isArray(S.deducted[key]))return 0;const took=S.deducted[key];took.forEach(it=>addLo(it.n,it.q,it.u));delete S.deducted[key];return took.length}
@@ -1658,7 +1778,7 @@ else if(d.a==="clr"){S.cl.splice(+d.i,1);touchMenu(false);g=1}
 else if(d.qa!=null){const x=QL[+d.qa];addLo(x[0],x[2],x[1]);setSt("Added "+x[0]+" to Pantry")}
 else if(d.a==="lq"){const l=S.lo[+d.i];if(l){l.q=Math.round((l.q+(+d.s)*stp(l.u))*100)/100;if(l.q<=0){markLoPending("del",l.n,l.u,0);if(S.loMeta)delete S.loMeta[pkey(l)];S.lo.splice(+d.i,1);touchLo()}else{touchLo(l.n,l.u);markLoPending("set",l.n,l.u,l.q)}}}
 else if(d.a==="c2l"){LG.filter(o=>S.chk[o.y]).forEach(o=>{addLo(o.n,Math.round(o.q*10)/10,o.u);touchChk(o.y,false)});touchList()}
-else if(d.a==="mv"){LG.filter(o=>S.chk[o.y]).forEach(o=>{if(!S.ca[o.y]){const tgt=cleanAltForPantry(groActiveName(o));if(tgt&&tgt.toLowerCase()!=="skip")o.parts.forEach(p=>addLo(tgt,Math.round(p.q*10)/10,p.u))}delete S.ca[o.y];touchChk(o.y,false)});touchList();setSt("Moved checked items to Pantry")}
+else if(d.a==="mv"){LG.filter(o=>S.chk[o.y]).forEach(o=>{if(!S.ca[o.y]){const alt=(S.groAlt&&S.groAlt[o.y])||"",tgt=alt?cleanAltForPantry(alt):o.n;if(tgt&&tgt.toLowerCase()!=="skip")o.parts.forEach(p=>addLo(tgt,Math.round(p.q*10)/10,p.u))}delete S.ca[o.y];touchChk(o.y,false)});touchList();setSt("Moved checked items to Pantry")}
 else if(d.a==="rf"){mergePantry()}
 else if(d.a==="a2"){const x=+d.i;openRecipePicker({mode:"add2",date:dt(x)});return}
 else if(d.a==="rm2"){const E0=toE();E0.splice(+d.i,1);fromE(E0);touchMenu(false);g=1}
@@ -1676,7 +1796,7 @@ else if(d.r){Object.keys(S.ca).forEach(unAdd);Object.keys(S.chk).forEach(k=>touc
 else return;
 const fastSave=["ok","rrj","rs","lo","lq","lod","mv","c2l","dn"].includes(d.a)||d.qa!=null||!!d.r;
 save(fastSave);g?render():(rg(),rp())});
-document.addEventListener("change",e=>{const t0=e.target;if(t0.dataset&&t0.dataset.ar){if(t0.dataset.ar==="approve")ADDR.approve=t0.checked;else ADDR[t0.dataset.ar]=t0.value;return}if(t0.dataset&&t0.dataset.ari!=null){const row=ADDR.ing[+t0.dataset.ari],f=t0.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+t0.value:t0.value;return}if(t0.dataset.lou!=null){const l=S.lo[+t0.dataset.lou],nu=plainStr(t0.value||"");if(l&&nu&&nu!==l.u){const oldK=pkey(l),info=getLoInfo(l),oldU=l.u,convQ=same(l.n,oldU,nu)?cx(l.n,l.q,oldU,nu):null;markLoPending("del",l.n,oldU,0);if(S.loMeta)delete S.loMeta[oldK];l.u=nu;if(convQ!=null&&convQ>0){if(CONT_MAP[nu]&&!CONT_MAP[oldU]&&convQ<0.5)l.q=1;else l.q=Math.max(0.05,Math.round(convQ*100)/100)}touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:info.exp});markLoPending("set",l.n,l.u,l.q);mergePantry();save(true);rg();rp();setSt("Unit updated to "+nu)}return}if(t0.dataset.loz!=null){const l=S.lo[+t0.dataset.loz];if(l){const info=getLoInfo(l),nz=t0.value;touchLo(l.n,l.u,{z:nz,sl:nz==="freezer"?"long":info.sl,exp:info.exp});save(true);render();setSt("Moved to "+ZONES[nz])}return}if(t0.dataset.loexp!=null){const l=S.lo[+t0.dataset.loexp];if(l){const info=getLoInfo(l);touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:t0.value||""});save(true);render()}return}if(t0.id==="gro-add-sel"){const rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){if(!S.groExtra)S.groExtra=[];if(!S.groExtra.includes(rid))S.groExtra.push(rid);touchList();save();render()}return}if(t0.dataset.calRepl!=null){const x=+t0.dataset.calRepl,rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]&&S.plan[x]!=null){S.plan[x]=rid;if(!S.ap.includes(rid)){S.ap.push(rid);touchAp(D[rid].n,true)}touchMenu(false);touchList();save(true);render();setSt("Updated dinner")}return}if(t0.dataset.calAdd2){const d0=t0.dataset.calAdd2,rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:d0,s:rndSn(),lk:false,dn:false,s2:true});fromE(E0);if(!S.ap.includes(rid)){S.ap.push(rid);touchAp(D[rid].n,true)}touchMenu(false);touchList();save(true);render();setSt("Added 2nd dinner")}return}if(t0.dataset.assignDin){const rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:t0.dataset.assignDin,s:rndSn(),lk:false,dn:false});fromE(E0);if(!S.ap.includes(rid)){S.ap.push(rid);touchAp(D[rid].n,true)}touchMenu(false);touchList();save(true);render()}return}if(t0.dataset.mslot){const sl=t0.dataset.mslot,d0=t0.dataset.d,v=t0.value===""?null:+t0.value;if(!S.dayMeals)S.dayMeals={};if(!S.dayMeals[d0])S.dayMeals[d0]={};if(v==null)delete S.dayMeals[d0][sl];else S.dayMeals[d0][sl]=v;touchMenu(false);touchList();save();render();return}if(t0.dataset.ph){phGo(t0.dataset.ph,t0.files&&t0.files[0]);t0.value="";return}if(t0.dataset.pq!=null){const l=S.lo[+t0.dataset.pq],v=+t0.value;if(l){if(v>0){l.q=Math.round(v*100)/100;touchLo(l.n,l.u);markLoPending("set",l.n,l.u,l.q)}else{markLoPending("del",l.n,l.u,0);if(S.loMeta)delete S.loMeta[pkey(l)];S.lo.splice(+t0.dataset.pq,1);touchLo()}}save(true);rg();rp();return}if(t0.id==="lon"){const u=defaultPanUnit(t0.value);if(u)document.getElementById("lou").value=u;return}if(t0.id==="sd"&&t0.value){const od=S.end?dd(S.start,S.end):13;S.start=t0.value;S.end=addD(S.start,Math.max(0,od));touchMenu(false);save();render();return}if(t0.id==="ed"&&t0.value){if(t0.value>=S.start){S.end=t0.value;touchMenu(false)}save();render();return}if(t0.dataset.cx!=null){const l=S.cl[+t0.dataset.cx];l.x=t0.value===""?null:+t0.value;l.d=l.x==null?"":dt(l.x);touchMenu(false);save();render();return}if(t0.dataset.mv!=null){if(t0.value!==""){const x=+t0.dataset.mv,y=+t0.value;[S.plan[x],S.plan[y]]=[S.plan[y],S.plan[x]];touchMenu(false);save();render()}return}if(t0.dataset.dx!=null){S.ds[t0.dataset.dx]=t0.value;touchMenu(false);save();render();return}const rawY=e.target.dataset.y;if(!rawY)return;const o=LG.find(z=>z.y===rawY||z.n===rawY||cn(z.n)===cn(rawY));const y=o?o.y:rawY;if(e.target.checked){touchChk(y,true);if(o){const tgt=cleanAltForPantry(groActiveName(o));if(tgt&&tgt.toLowerCase()!=="skip"){const ps=o.parts.map(p=>({n:tgt,u:p.u,q:Math.max(0.05,Math.round(p.q*100)/100)}));ps.forEach(p=>addLo(p.n,p.q,p.u));S.ca[y]=ps;setSt(`Added ${tgt} to Pantry`)}else{setSt(`Marked ${o.n} skipped`)}}}else{touchChk(y,false);const prev=(S.ca[y]&&S.ca[y][0]&&S.ca[y][0].n)||(o&&groActiveName(o))||"";unAdd(y);touchLo();if(prev)setSt(`Removed ${prev} from Pantry`)}touchList();save(true);const t=scrollY;rg();rp();scrollTo(0,t)});
+document.addEventListener("change",e=>{const t0=e.target;if(t0.dataset&&t0.dataset.ar){if(t0.dataset.ar==="approve")ADDR.approve=t0.checked;else ADDR[t0.dataset.ar]=t0.value;return}if(t0.dataset&&t0.dataset.ari!=null){const row=ADDR.ing[+t0.dataset.ari],f=t0.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+t0.value:t0.value;return}if(t0.dataset.lou!=null){const l=S.lo[+t0.dataset.lou],nu=plainStr(t0.value||"");if(l&&nu&&nu!==l.u){const oldK=pkey(l),info=getLoInfo(l),oldU=l.u,convQ=same(l.n,oldU,nu)?cx(l.n,l.q,oldU,nu):null;markLoPending("del",l.n,oldU,0);if(S.loMeta)delete S.loMeta[oldK];l.u=nu;if(convQ!=null&&convQ>0){if(CONT_MAP[nu]&&!CONT_MAP[oldU]&&convQ<0.5)l.q=1;else l.q=Math.max(0.05,Math.round(convQ*100)/100)}touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:info.exp});markLoPending("set",l.n,l.u,l.q);mergePantry();save(true);rg();rp();setSt("Unit updated to "+nu)}return}if(t0.dataset.loz!=null){const l=S.lo[+t0.dataset.loz];if(l){const info=getLoInfo(l),nz=t0.value;touchLo(l.n,l.u,{z:nz,sl:nz==="freezer"?"long":info.sl,exp:info.exp});save(true);render();setSt("Moved to "+ZONES[nz])}return}if(t0.dataset.loexp!=null){const l=S.lo[+t0.dataset.loexp];if(l){const info=getLoInfo(l);touchLo(l.n,l.u,{z:info.z,sl:info.sl,exp:t0.value||""});save(true);render()}return}if(t0.id==="gro-add-sel"){const rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){if(!S.groExtra)S.groExtra=[];if(!S.groExtra.includes(rid))S.groExtra.push(rid);touchList();save();render()}return}if(t0.dataset.calRepl!=null){const x=+t0.dataset.calRepl,rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]&&S.plan[x]!=null){S.plan[x]=rid;if(!S.ap.includes(rid)){S.ap.push(rid);touchAp(D[rid].n,true)}touchMenu(false);touchList();save(true);render();setSt("Updated dinner")}return}if(t0.dataset.calAdd2){const d0=t0.dataset.calAdd2,rid=t0.value===""?null:+t0.value;t0.value="";if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:d0,s:rndSn(),lk:false,dn:false,s2:true});fromE(E0);if(!S.ap.includes(rid)){S.ap.push(rid);touchAp(D[rid].n,true)}touchMenu(false);touchList();save(true);render();setSt("Added 2nd dinner")}return}if(t0.dataset.assignDin){const rid=t0.value===""?null:+t0.value;if(rid!=null&&D[rid]){const E0=toE();E0.push({i:rid,d:t0.dataset.assignDin,s:rndSn(),lk:false,dn:false});fromE(E0);if(!S.ap.includes(rid)){S.ap.push(rid);touchAp(D[rid].n,true)}touchMenu(false);touchList();save(true);render()}return}if(t0.dataset.mslot){const sl=t0.dataset.mslot,d0=t0.dataset.d,v=t0.value===""?null:+t0.value;if(!S.dayMeals)S.dayMeals={};if(!S.dayMeals[d0])S.dayMeals[d0]={};if(v==null)delete S.dayMeals[d0][sl];else S.dayMeals[d0][sl]=v;touchMenu(false);touchList();save();render();return}if(t0.dataset.ph){phGo(t0.dataset.ph,t0.files&&t0.files[0]);t0.value="";return}if(t0.dataset.pq!=null){const l=S.lo[+t0.dataset.pq],v=+t0.value;if(l){if(v>0){l.q=Math.round(v*100)/100;touchLo(l.n,l.u);markLoPending("set",l.n,l.u,l.q)}else{markLoPending("del",l.n,l.u,0);if(S.loMeta)delete S.loMeta[pkey(l)];S.lo.splice(+t0.dataset.pq,1);touchLo()}}save(true);rg();rp();return}if(t0.id==="lon"){const u=defaultPanUnit(t0.value);if(u)document.getElementById("lou").value=u;return}if(t0.id==="sd"&&t0.value){const od=S.end?dd(S.start,S.end):13;S.start=t0.value;S.end=addD(S.start,Math.max(0,od));touchMenu(false);save();render();return}if(t0.id==="ed"&&t0.value){if(t0.value>=S.start){S.end=t0.value;touchMenu(false)}save();render();return}if(t0.dataset.cx!=null){const l=S.cl[+t0.dataset.cx];l.x=t0.value===""?null:+t0.value;l.d=l.x==null?"":dt(l.x);touchMenu(false);save();render();return}if(t0.dataset.mv!=null){if(t0.value!==""){const x=+t0.dataset.mv,y=+t0.value;[S.plan[x],S.plan[y]]=[S.plan[y],S.plan[x]];touchMenu(false);save();render()}return}if(t0.dataset.dx!=null){S.ds[t0.dataset.dx]=t0.value;touchMenu(false);save();render();return}const rawY=e.target.dataset.y;if(!rawY)return;const o=LG.find(z=>z.y===rawY||z.n===rawY||cn(z.n)===cn(rawY));const y=o?o.y:rawY;if(e.target.checked){touchChk(y,true);if(o){const alt=(S.groAlt&&S.groAlt[y])||"",tgt=alt?cleanAltForPantry(alt):o.n;if(tgt&&tgt.toLowerCase()!=="skip"){const ps=o.parts.map(p=>({n:tgt,u:p.u,q:Math.max(0.05,Math.round(p.q*100)/100)}));ps.forEach(p=>addLo(p.n,p.q,p.u));S.ca[y]=ps;setSt(`Added ${tgt} to Pantry`)}else{setSt(`Marked ${o.n} skipped`)}}}else{touchChk(y,false);const prev=(S.ca[y]&&S.ca[y][0]&&S.ca[y][0].n)||(o&&groActiveName(o))||"";unAdd(y);touchLo();if(prev)setSt(`Removed ${prev} from Pantry`)}touchList();save(true);const t=scrollY;rg();rp();scrollTo(0,t)});
 document.addEventListener("input",e=>{const t=e.target;if(t.id==="rq"){RQ=t.value;rb();const q=document.getElementById("rq");q.focus();q.setSelectionRange(q.value.length,q.value.length);return}if(t.id==="pick-q"){PICK.q=t.value;renderRecipePicker(false);return}if(t.id==="bud"){S.bud=t.value;save();return}if(t.dataset&&t.dataset.ar){if(t.dataset.ar==="approve")ADDR.approve=t.checked;else ADDR[t.dataset.ar]=t.value;return}if(t.dataset&&t.dataset.ari!=null){const row=ADDR.ing[+t.dataset.ari],f=t.dataset.arf;if(row&&f)row[f]=(f==="q"||f==="c")?+t.value:t.value}});
 const PRL=["Chicken","Beef","Pork","Seafood","Vegetable"],CUISINES=["Filipino","Japanese","Korean","Thai","Chinese","Italian","Western","Mexican","Indian","Vietnamese","Mediterranean","Other"],E=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const rcOf=d=>({n:d.n,c:d.c,p:d.p,t:d.t,a:d.a||"",src:d.src||"",srcName:d.srcName||"",img:d.img||"",i:d.i,s:d.s});
@@ -1921,14 +2041,25 @@ async function runGenRecipes(){
   if(GENR.busy)return;
   GENR.busy=true;GENR.msg="Finding new recipes & photos…";renderGenRecipes();
   try{
-    const res=await apiFetch("/api/recipes/discover",{method:"POST",body:JSON.stringify({
-      cuisine:GENR.cuisine==="Any"?"":GENR.cuisine,
-      protein:GENR.protein==="Any"?"":GENR.protein,
-      count:GENR.count,
-      existingNames:D.map(d=>plainStr(d.n)),
-      knownNames:Object.keys(NU)
-    })});
-    const list=Array.isArray(res&&res.recipes)?res.recipes:[];
+    let list=[];
+    if(!CLIENT_API_STATIC){
+      try{
+        const res=await apiFetch("/api/recipes/discover",{method:"POST",body:JSON.stringify({
+          cuisine:GENR.cuisine==="Any"?"":GENR.cuisine,
+          protein:GENR.protein==="Any"?"":GENR.protein,
+          count:GENR.count,
+          existingNames:D.map(d=>plainStr(d.n)),
+          knownNames:Object.keys(NU)
+        })});
+        list=Array.isArray(res&&res.recipes)?res.recipes:[];
+      }catch(apiErr){
+        if(apiErr&&[404,405,501].includes(apiErr.status))CLIENT_API_STATIC=true;
+        else throw apiErr;
+      }
+    }
+    if(CLIENT_API_STATIC){
+      list=await clientDiscoverRecipes(GENR.cuisine==="Any"?"":GENR.cuisine,GENR.protein==="Any"?"":GENR.protein,GENR.count,D.map(d=>plainStr(d.n)));
+    }
     if(!list.length){
       GENR.msg="No new recipes found for that filter. Try 'Any' cuisine or another protein.";
       return;
@@ -2047,7 +2178,16 @@ function pumpPhotoQueue(){while(PH_ACTIVE<3&&PH_Q.length){const job=PH_Q.shift()
 function queueWebPhoto(sg,name,cuisine,protein){if(!name||IMQ["w:"+sg])return;IMQ["w:"+sg]=1;PH_Q.push({sg,name,cuisine,protein:protein||"",offset:PH_OFF[sg]||0});pumpPhotoQueue()}
 async function fetchWebPhoto(sg,name,cuisine,protein="",offset=0,forceNotify=false){
 try{
-const data=await apiFetch(`/api/dish-photo?name=${encodeURIComponent(name)}&cuisine=${encodeURIComponent(cuisine||"")}&protein=${encodeURIComponent(protein||"")}&offset=${offset}`);
+let data=null;
+if(!CLIENT_API_STATIC){
+  try{
+    data=await apiFetch(`/api/dish-photo?name=${encodeURIComponent(name)}&cuisine=${encodeURIComponent(cuisine||"")}&protein=${encodeURIComponent(protein||"")}&offset=${offset}`);
+  }catch(apiErr){
+    if(apiErr&&[404,405,501].includes(apiErr.status))CLIENT_API_STATIC=true;
+    else throw apiErr;
+  }
+}
+if(CLIENT_API_STATIC)data=await clientResolveDishPhoto(name,cuisine,protein,offset);
 if(data&&validImgStr(data.url)){
 IMG[sg]=data.url;
 if(!S.phMeta||typeof S.phMeta!=="object")S.phMeta={};
@@ -2076,8 +2216,23 @@ function pumpDishPhotosBatch(){
           if(batch.length>=15)break;
         }
         if(!batch.length)break;
-        const res=await apiFetch("/api/dish-photos",{method:"POST",body:JSON.stringify({dishes:batch})});
-        const urls=(res&&res.urls)||{};
+        let urls={};
+        if(!CLIENT_API_STATIC){
+          try{
+            const res=await apiFetch("/api/dish-photos",{method:"POST",body:JSON.stringify({dishes:batch})});
+            urls=(res&&res.urls)||{};
+          }catch(apiErr){
+            if(apiErr&&[404,405,501].includes(apiErr.status))CLIENT_API_STATIC=true;
+            else throw apiErr;
+          }
+        }
+        if(CLIENT_API_STATIC){
+          for(let j=0;j<batch.length;j+=4){
+            const sub=batch.slice(j,j+4);
+            const got=await Promise.all(sub.map(it=>clientResolveDishPhoto(it.name,it.cuisine,it.protein,0)));
+            sub.forEach((it,idx)=>{if(got[idx]&&got[idx].url)urls[it.slug]=got[idx].url});
+          }
+        }
         const lp=lsGet(LPK)||{};
         let anySaved=false;
         batch.forEach(item=>{
@@ -2173,7 +2328,7 @@ const syncOfflineUI=()=>{const el=document.getElementById("offline-bar");if(el)e
 window.addEventListener("online",syncOfflineUI);window.addEventListener("offline",syncOfflineUI);syncOfflineUI();
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();PWA_PROMPT=e;renderSet()});
 window.addEventListener("appinstalled",()=>{PWA_PROMPT=null;IOS_GUIDE=false;renderSet();setSt("Mealy installed")});
-if("serviceWorker" in navigator){window.addEventListener("load",()=>{navigator.serviceWorker.register("/sw.js").catch(()=>{})})}
+if("serviceWorker" in navigator){window.addEventListener("load",()=>{navigator.serviceWorker.register("./sw.js").catch(()=>{})})}
 initAuth();
 </script>
 </body>
