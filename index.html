@@ -846,13 +846,13 @@ const DEFAULT_REC_CATS=["Filipino","Korean","Indian","Western","Pasta/noodles","
 const DEFAULT_REC_FOLDERS=["Weeknight Dinners","Meal Prep","Holidays","Quick Desserts"];
 let S={gen:[],fx:[],hd:[],end:"",ca:{},lk:[],s2:[],tt:{},vr:{},shd:false,plan:D.slice(0,14).map((_,i)=>i),sp:D.slice(0,14).map(d=>d.k),sa:[],sr:[],gs:true,start:"",ds:{},lo:[],cl:[],mt:["Dinner"],sk:[],gp:[],dn:[],n:14,bud:"",cu:[],ex:[],genCats:[],maxT:0,ap:[],rj:[],sel:[0,1,2,3,4,5,6],chk:{},chkMeta:{},groAlt:{},recCats:DEFAULT_REC_CATS.slice(),recTags:{},recFolders:DEFAULT_REC_FOLDERS.slice(),recFolderMap:{},recFavs:{},recSwaps:{},recEdits:{},skipDays:{},cooked:[],note:"",loMeta:{},apMeta:{},rjMeta:{},saMeta:{},phMeta:{},menuMeta:null,menuEditMeta:null,listMeta:null,panMeta:null,syncInfo:null,familyEmails:[],defaultPax:2,dayPax:{},showCalTab:true,calDefaultView:"month",showMacros:false,showQuickAdd:false,extraSlots:[],dayMeals:{},dayNotes:{},menuTemplates:[],freezer:[],foodLogs:{},groExtra:[],groManual:[],deducted:{},slotDone:{}};
 let CATALOG_EXTRA=[],CATALOG_LOADED=false;
+const plainStr=t=>String(t==null?"":t).replace(/&amp;/g,"&").replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/\s+/g," ").trim();
+const normRecKey=n=>plainStr(n).toLowerCase();
 syncGen();
 let tm=0,RQ="",RQF="all",RQC="",RQP="",RQS="",BOOK_TAB="search",INV_TAB="kitchen",RB_LIMIT=60,RFLD_FILTER="",TAG_MGR=false,BOOK_VIEW="folders",FLD_MGR=false,FLD_PICK="",FLD_PICK_Q="",READY=false,DIRTY=false,BUSY=false,RT=0,LOCAL=false;
 const LSK="mealy_state_v1",LPK="mealy_photos_v1";
 const lsGet=k=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):null}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const plainStr=t=>String(t==null?"":t).replace(/&amp;/g,"&").replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/\s+/g," ").trim();
-const normRecKey=n=>plainStr(n).toLowerCase();
 const SB_URL="https://biebuwuoecmvolhhzuob.supabase.co",SB=SB_URL+"/rest/v1/",KEY="sb_publishable_4srDtloVGGu2XDW4-PRmuw_oDLnvIv_";
 const ALLOWED_EMAILS=["azariap91@gmail.com","eloraireneisrael@gmail.com"];
 let sbClient=null,SB_LOAD_PROM=null,SB_BOUND=false;
