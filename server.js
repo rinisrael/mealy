@@ -870,20 +870,59 @@ const CURATED_DISH_PHOTOS = {
 };
 
 const DISH_QUERY_HINTS = {
-  "sinigang na tuna": ["intitle:sinigang intitle:tuna", "Tuna Sinigang"],
-  "tuna sinigang": ["intitle:sinigang intitle:tuna", "Tuna Sinigang"],
-  "sinigang na bangus": ["intitle:sinigang intitle:bangus", "Sinigang na Bangus"],
-  "bangus sinigang": ["intitle:sinigang intitle:bangus", "Sinigang na Bangus"],
-  "sinigang na pork": ["intitle:sinigang intitle:baboy", "intitle:sinigang intitle:pork", "Pork Sinigang"],
-  "pork sinigang": ["intitle:sinigang intitle:pork", "intitle:sinigang intitle:baboy", "Pork Sinigang"],
-  "sinigang na baboy": ["intitle:sinigang intitle:baboy", "intitle:sinigang intitle:pork"],
-  "sinigang na shrimp": ["intitle:sinigang intitle:shrimp", "intitle:sinigang intitle:hipon", "Shrimp Sinigang"],
-  "shrimp sinigang": ["intitle:sinigang intitle:shrimp", "intitle:sinigang intitle:hipon", "Shrimp Sinigang"],
-  "sinigang na hipon": ["intitle:sinigang intitle:hipon", "intitle:sinigang intitle:shrimp"],
-  "sinigang na beef": ["intitle:sinigang intitle:baka", "Sinigang na Baka"],
-  "beef sinigang": ["intitle:sinigang intitle:baka", "Sinigang na Baka"],
-  "sinigang na baka": ["intitle:sinigang intitle:baka", "Sinigang na Baka"],
+  "sinigang na tuna": ["Tuna Sinigang", "Sinigang"],
+  "tuna sinigang": ["Tuna Sinigang", "Sinigang"],
+  "sinigang na bangus": ["Sinigang na Bangus", "Sinigang"],
+  "bangus sinigang": ["Sinigang na Bangus", "Sinigang"],
+  "sinigang na pork": ["Pork Sinigang", "Sinigang na baboy", "Sinigang"],
+  "pork sinigang": ["Pork Sinigang", "Sinigang na baboy", "Sinigang"],
+  "sinigang na baboy": ["Sinigang na baboy", "Pork Sinigang", "Sinigang"],
+  "sinigang na shrimp": ["Sinigang na hipon", "Shrimp Sinigang", "Sinigang"],
+  "shrimp sinigang": ["Sinigang na hipon", "Shrimp Sinigang", "Sinigang"],
+  "sinigang na hipon": ["Sinigang na hipon", "Sinigang"],
+  "sinigang na beef": ["Sinigang na baka", "Sinigang"],
+  "beef sinigang": ["Sinigang na baka", "Sinigang"],
+  "sinigang na baka": ["Sinigang na baka", "Sinigang"],
+  "chicken tinola": ["Tinola", "Chicken tinola"],
+  "bistek tagalog with mashed potato": ["Bistek", "Bistek Tagalog"],
+  "ginataang kalabasa with tofu": ["Ginataang kalabasa", "Ginataan"],
+  "adobong atay ng manok": ["Philippine adobo", "Chicken adobo"],
+  "malapot na pininyahang manok": ["Pininyahang manok", "Pineapple chicken"],
+  "pork katsu with cabbage slaw": ["Tonkatsu", "Pork katsu"],
+  "thai basil beef with fried egg": ["Pad krapow", "Thai basil beef"],
+  "beef bulgogi with kimchi": ["Bulgogi", "Beef bulgogi"],
+  "aglio e olio with shrimp": ["Spaghetti aglio e olio", "Garlic shrimp pasta"],
+  "garlic butter shrimp pasta": ["Garlic shrimp pasta", "Shrimp scampi"],
+  "creamy mushroom pasta": ["Mushroom pasta", "Fettuccine Alfredo"],
+  "tofu and veggie stir-fry noodles": ["Chow mein", "Vegetable stir fry noodles"],
+  "steamed lemongrass-lime fish": ["Steamed fish", "Thai steamed fish"],
+  "no-bake lasagna": ["Lasagna", "Beef lasagna"],
+  "chinese beef stir fry with pechay": ["Beef stir fry", "Chinese beef stir fry"],
 };
+
+const MEALDB_CATEGORY_BY_PROTEIN = {
+  chicken: "Chicken",
+  beef: "Beef",
+  pork: "Pork",
+  seafood: "Seafood",
+  vegetable: "Vegetarian",
+};
+
+const MEALDB_AREA_BY_CUISINE = {
+  filipino: "Filipino",
+  japanese: "Japanese",
+  korean: "Korean",
+  thai: "Thai",
+  chinese: "Chinese",
+  italian: "Italian",
+  mexican: "Mexican",
+  indian: "Indian",
+  vietnamese: "Vietnamese",
+  mediterranean: "Greek",
+  western: "British",
+};
+
+const mealDbCatCache = new Map();
 
 function validWebImg(url, mime = "", title = "") {
   if (typeof url !== "string" || (!url.startsWith("https://") && !url.startsWith("/assets/"))) return false;
@@ -906,117 +945,564 @@ function scoreTitleMatch(title, dishWords) {
   return score;
 }
 
-async function searchWikipediaImages(query, thumbSize = 800) {
-  const url = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=pageimages|info&piprop=thumbnail&pithumbsize=${thumbSize}&inprop=url&format=json`;
-  const r = await fetch(url, { headers: WIKI_HEADERS });
-  if (!r.ok) return [];
-  const data = await r.json();
-  const pages = Object.values(data?.query?.pages || {}).sort((a, b) => (a.index || 99) - (b.index || 99));
-  return pages
-    .filter((p) => validWebImg(p?.thumbnail?.source, "", p?.title || ""))
-    .map((p) => ({
-      url: p.thumbnail.source,
-      sourceUrl: p.fullurl || "https://en.wikipedia.org",
-      title: p.title || query,
-    }))
-    .sort((a, b) => isPhotoExt(a.url) - isPhotoExt(b.url));
+async function searchTheMealDBImages(query) {
+  const clean = String(query || "").trim();
+  if (!clean || clean.length < 2) return [];
+  try {
+    const r = await fetch(
+      `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(clean)}`,
+      { headers: WIKI_HEADERS, signal: AbortSignal.timeout(4000) }
+    );
+    if (!r.ok) return [];
+    const data = await r.json();
+    const meals = Array.isArray(data?.meals) ? data.meals : [];
+    return meals
+      .filter((m) => validWebImg(m?.strMealThumb, "", m?.strMeal || ""))
+      .slice(0, 6)
+      .map((m) => ({
+        url: m.strMealThumb,
+        sourceUrl: m.strSource && /^https?:\/\//i.test(m.strSource) ? m.strSource : `https://www.themealdb.com/meal/${m.idMeal}`,
+        title: m.strMeal || clean,
+      }));
+  } catch {
+    return [];
+  }
 }
 
-async function searchCommonsImages(query, thumbSize = 800) {
-  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=12&prop=imageinfo&iiprop=url|mime&iiurlwidth=${thumbSize}&format=json`;
-  const r = await fetch(url, { headers: WIKI_HEADERS });
-  if (!r.ok) return [];
-  const data = await r.json();
-  const pages = Object.values(data?.query?.pages || {}).sort((a, b) => (a.index || 99) - (b.index || 99));
-  const out = [];
-  for (const p of pages) {
-    const ii = p?.imageinfo?.[0];
-    const imgUrl = ii?.thumburl || ii?.url;
-    const ttl = String(p.title || query).replace(/^File:/, "");
-    if (validWebImg(imgUrl, ii?.mime, ttl)) {
-      out.push({
-        url: imgUrl,
-        sourceUrl: ii?.descriptionurl || "https://commons.wikimedia.org",
-        title: ttl,
-      });
-    }
+async function getMealDBCategoryFallback(protein = "") {
+  const cat = MEALDB_CATEGORY_BY_PROTEIN[String(protein || "").toLowerCase()] || "Chicken";
+  const cached = mealDbCatCache.get(cat);
+  if (cached && Date.now() - cached.at < 60 * 60_000) return cached.items;
+  try {
+    const r = await fetch(
+      `https://www.themealdb.com/api/json/v1/1/filter.php?c=${encodeURIComponent(cat)}`,
+      { headers: WIKI_HEADERS, signal: AbortSignal.timeout(4000) }
+    );
+    if (!r.ok) return [];
+    const data = await r.json();
+    const items = (Array.isArray(data?.meals) ? data.meals : [])
+      .filter((m) => validWebImg(m?.strMealThumb, "", m?.strMeal || ""))
+      .slice(0, 20)
+      .map((m) => ({
+        url: m.strMealThumb,
+        sourceUrl: `https://www.themealdb.com/meal/${m.idMeal}`,
+        title: m.strMeal || cat,
+      }));
+    mealDbCatCache.set(cat, { items, at: Date.now() });
+    return items;
+  } catch {
+    return [];
   }
-  return out.sort((a, b) => isPhotoExt(a.url) - isPhotoExt(b.url));
+}
+
+async function searchWikipediaImages(query, thumbSize = 640) {
+  try {
+    const url = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=pageimages|info&piprop=thumbnail&pithumbsize=${thumbSize}&inprop=url&format=json`;
+    const r = await fetch(url, { headers: WIKI_HEADERS, signal: AbortSignal.timeout(4500) });
+    if (!r.ok) return [];
+    const data = await r.json();
+    const pages = Object.values(data?.query?.pages || {}).sort((a, b) => (a.index || 99) - (b.index || 99));
+    return pages
+      .filter((p) => validWebImg(p?.thumbnail?.source, "", p?.title || ""))
+      .map((p) => ({
+        url: p.thumbnail.source,
+        sourceUrl: p.fullurl || "https://en.wikipedia.org",
+        title: p.title || query,
+      }))
+      .sort((a, b) => isPhotoExt(a.url) - isPhotoExt(b.url));
+  } catch {
+    return [];
+  }
+}
+
+async function searchCommonsImages(query, thumbSize = 640) {
+  try {
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=10&prop=imageinfo&iiprop=url|mime&iiurlwidth=${thumbSize}&format=json`;
+    const r = await fetch(url, { headers: WIKI_HEADERS, signal: AbortSignal.timeout(4500) });
+    if (!r.ok) return [];
+    const data = await r.json();
+    const pages = Object.values(data?.query?.pages || {}).sort((a, b) => (a.index || 99) - (b.index || 99));
+    const out = [];
+    for (const p of pages) {
+      const ii = p?.imageinfo?.[0];
+      const imgUrl = ii?.thumburl || ii?.url;
+      const ttl = String(p.title || query).replace(/^File:/, "");
+      if (validWebImg(imgUrl, ii?.mime, ttl)) {
+        out.push({
+          url: imgUrl,
+          sourceUrl: ii?.descriptionurl || "https://commons.wikimedia.org",
+          title: ttl,
+        });
+      }
+    }
+    return out.sort((a, b) => isPhotoExt(a.url) - isPhotoExt(b.url));
+  } catch {
+    return [];
+  }
 }
 
 function buildPhotoQueries(name, cuisine) {
-  const clean = String(name || "").replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
+  const clean = decodeHtmlEntities(String(name || "")).replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
   const low = clean.toLowerCase();
-  const base = clean.replace(/\b(with|and|in|on|style|no-bake|quick|easy|homemade|malapot na|fillet|steak|ribs|belly|breast|thighs|short|thin sliced)\b/gi, " ").replace(/\s+/g, " ").trim();
-  const words = base.split(" ").filter((w) => w.length > 1 && w.toLowerCase() !== "na");
+  const base = clean
+    .replace(/\b(with|and|in|on|style|no-bake|quick|easy|homemade|malapot na|fillet|steak|ribs|belly|breast|thighs|short|thin sliced|mashed potato|cabbage slaw|fried egg|kimchi|pechay)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const words = base.split(" ").filter((w) => w.length > 2 && w.toLowerCase() !== "na");
   const queries = [];
   if (DISH_QUERY_HINTS[low]) queries.push(...DISH_QUERY_HINTS[low]);
   if (DISH_QUERY_HINTS[base.toLowerCase()]) queries.push(...DISH_QUERY_HINTS[base.toLowerCase()]);
-  if (words.length >= 2) queries.push(words.slice(0, 3).map((w) => `intitle:${w}`).join(" "));
   queries.push(clean);
   if (base && base !== clean) queries.push(base);
   if (words.length >= 2) queries.push(words.slice(0, 2).join(" "));
-  if (words.length >= 3) queries.push(words.slice(-2).join(" "));
-  if (cuisine) queries.push(`${words.slice(0, 2).join(" ") || clean} ${cuisine} dish`);
+  if (words.length >= 2) queries.push(words.slice(-2).join(" "));
+  if (cuisine) queries.push(`${words.slice(0, 2).join(" ") || clean} ${cuisine}`);
+  if (words.length >= 1) queries.push(words[words.length - 1]);
   if (words.length >= 1) queries.push(words[0]);
   return [...new Set(queries.filter(Boolean))];
+}
+
+async function resolveDishPhotoCandidates(name, cuisine = "", protein = "") {
+  const cleanName = decodeHtmlEntities(String(name || "")).trim();
+  const lowName = cleanName.toLowerCase().replace(/\s+/g, " ");
+  const curated = CURATED_DISH_PHOTOS[lowName];
+  if (curated) return [curated];
+
+  const cacheKey = `v2|${lowName}|${cuisine.toLowerCase()}|${protein.toLowerCase()}`;
+  const cached = photoCache.get(cacheKey);
+  if (cached && cached.items?.length) return cached.items;
+
+  const seen = new Set();
+  const collected = [];
+  const dishWords = lowName
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !["with", "and", "the", "for", "fillet", "steak"].includes(w));
+  const queries = buildPhotoQueries(cleanName, cuisine);
+
+  const pushItems = (arr) => {
+    const sorted = [...arr].sort(
+      (a, b) => (scoreTitleMatch(b.title, dishWords) - scoreTitleMatch(a.title, dishWords)) || (isPhotoExt(a.url) - isPhotoExt(b.url))
+    );
+    for (const item of sorted) {
+      if (item && item.url && !seen.has(item.url)) {
+        seen.add(item.url);
+        collected.push(item);
+      }
+    }
+  };
+
+  // 1. Try fast, zero-rate-limit TheMealDB first on top 3 queries in parallel
+  const mealDbQueries = queries.slice(0, 4);
+  const mealDbRes = await Promise.allSettled(mealDbQueries.map((q) => searchTheMealDBImages(q)));
+  const mealDbAll = mealDbRes.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  // Keep TheMealDB hits that share at least one meaningful dish word
+  const relevantMealDb = mealDbAll.filter((it) => {
+    const t = String(it.title || "").toLowerCase();
+    return dishWords.some((w) => t.includes(w));
+  });
+  pushItems(relevantMealDb.length ? relevantMealDb : mealDbAll.slice(0, 2));
+
+  // 2. Try Wikipedia + Wikimedia Commons for Filipino/specialty dishes not in TheMealDB
+  if (collected.length < 3) {
+    for (const q of queries.slice(0, 3)) {
+      if (collected.length >= 5) break;
+      const [wikiRes, commonsRes] = await Promise.allSettled([
+        searchWikipediaImages(q),
+        searchCommonsImages(q),
+      ]);
+      const merged = [
+        ...(wikiRes.status === "fulfilled" ? wikiRes.value : []),
+        ...(commonsRes.status === "fulfilled" ? commonsRes.value : []),
+      ];
+      pushItems(merged);
+    }
+  }
+
+  // 3. Guaranteed real food photo fallback from TheMealDB category
+  if (!collected.length) {
+    const inferredP = protein || inferProtein(cleanName, []);
+    const fallback = await getMealDBCategoryFallback(inferredP);
+    if (fallback.length) {
+      let hash = 0;
+      for (let i = 0; i < lowName.length; i++) hash = ((hash << 5) - hash + lowName.charCodeAt(i)) | 0;
+      const idx = Math.abs(hash) % fallback.length;
+      pushItems([fallback[idx], ...fallback.slice(0, 3)]);
+    }
+  }
+
+  photoCache.set(cacheKey, { items: collected, at: Date.now() });
+  return collected;
 }
 
 app.get("/api/dish-photo", requireFamilyAuth, async (req, res) => {
   try {
     const name = String(req.query.name || "").trim();
     const cuisine = String(req.query.cuisine || "").trim();
+    const protein = String(req.query.protein || "").trim();
     const offset = Math.max(0, Number(req.query.offset) || 0);
     if (!name) {
       return res.status(400).json({ error: "Dish name is required." });
     }
-    const lowName = name.toLowerCase().replace(/\s+/g, " ");
-    const curated = CURATED_DISH_PHOTOS[lowName];
-    if (curated && offset === 0) {
-      return res.json({ ...curated, total: 1 });
-    }
-    const cacheKey = `${lowName}|${cuisine.toLowerCase()}`;
-    let candidates = photoCache.get(cacheKey)?.items;
-
-    if (!candidates) {
-      const seen = new Set();
-      const collected = [];
-      const dishWords = lowName.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !["with", "and", "the", "for", "fillet", "steak"].includes(w));
-      const queries = buildPhotoQueries(name, cuisine);
-      for (const q of queries) {
-        if (collected.length >= 6) break;
-        const isIntitle = q.includes("intitle:");
-        const [commonsRes, wikiRes] = await Promise.allSettled([
-          searchCommonsImages(isIntitle ? q : `${q} food`),
-          isIntitle ? Promise.resolve([]) : searchWikipediaImages(`${q} food`),
-        ]);
-        const merged = [
-          ...(commonsRes.status === "fulfilled" ? commonsRes.value : []),
-          ...(wikiRes.status === "fulfilled" ? wikiRes.value : []),
-        ].sort((a, b) => (scoreTitleMatch(b.title, dishWords) - scoreTitleMatch(a.title, dishWords)) || (isPhotoExt(a.url) - isPhotoExt(b.url)));
-        for (const item of merged) {
-          if (!seen.has(item.url)) {
-            seen.add(item.url);
-            collected.push(item);
-          }
-        }
-      }
-      candidates = collected;
-      photoCache.set(cacheKey, { items: candidates, at: Date.now() });
-    }
-
+    const candidates = await resolveDishPhotoCandidates(name, cuisine, protein);
     if (!candidates.length) {
       return res.status(404).json({ error: "No web photo found for this dish." });
     }
     const pick = candidates[offset % candidates.length];
     return res.json({
       url: pick.url,
-      sourceUrl: pick.sourceUrl,
-      title: pick.title,
+      sourceUrl: pick.sourceUrl || "",
+      title: pick.title || name,
       total: candidates.length,
     });
-  } catch (err) {
+  } catch {
     return res.status(502).json({ error: "Could not fetch web photo." });
+  }
+});
+
+app.post("/api/dish-photos", requireFamilyAuth, async (req, res) => {
+  try {
+    const raw = Array.isArray(req.body?.dishes) ? req.body.dishes : [];
+    const dishes = raw
+      .filter((d) => d && typeof d.slug === "string" && typeof d.name === "string" && d.name.trim())
+      .slice(0, 20);
+    const photos = {};
+    for (let i = 0; i < dishes.length; i += 5) {
+      const batch = dishes.slice(i, i + 5);
+      const got = await Promise.all(
+        batch.map((d) => resolveDishPhotoCandidates(d.name, d.cuisine || "", d.protein || "").catch(() => []))
+      );
+      batch.forEach((d, idx) => {
+        const pick = got[idx]?.[0];
+        if (pick && pick.url) {
+          photos[d.slug] = {
+            url: pick.url,
+            sourceUrl: pick.sourceUrl || "",
+            title: pick.title || d.name,
+          };
+        }
+      });
+    }
+    return res.json({ photos });
+  } catch {
+    return res.status(502).json({ error: "Could not batch-fetch dish photos." });
+  }
+});
+
+const DISCOVER_RECIPES = [
+  {
+    n: "Classic chicken adobo",
+    c: "Filipino",
+    p: "Chicken",
+    t: 40,
+    i: [["Chicken thighs", 550, "g", 130, "M"], ["Soy sauce", 4, "tbsp", 12, "K"], ["Garlic", 6, "cloves", 10, "P"], ["Bay leaves", 2, "pcs", 3, "K"], ["Onion", 1, "pc", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Combine chicken, soy sauce, minced garlic, and crushed peppercorns; marinate 15 min.", "Heat 1 tbsp oil and sear chicken pieces 4 min until lightly browned.", "Add marinade, 3 tbsp vinegar, 1/2 cup water, and bay leaves. Bring to a boil without stirring.", "Lower heat, cover, and simmer 25 min until tender and sauce reduces to a glossy glaze. Serve with steamed rice."],
+  },
+  {
+    n: "Garlic butter shrimp",
+    c: "Filipino",
+    p: "Seafood",
+    t: 20,
+    i: [["Shrimp", 350, "g", 190, "S"], ["Butter", 40, "g", 25, "D"], ["Garlic", 8, "cloves", 12, "P"], ["Calamansi", 4, "pcs", 8, "P"], ["Spring onion", 1, "bunch", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Clean shrimp and pat dry. Season lightly with salt and pepper.", "Melt butter in a wide skillet over medium heat. Sauté minced garlic 45 sec until golden and fragrant.", "Add shrimp in a single layer and cook 2 min per side until bright pink.", "Squeeze calamansi juice, toss with chopped spring onions, and spoon garlic butter over rice."],
+  },
+  {
+    n: "Beef caldereta",
+    c: "Filipino",
+    p: "Beef",
+    t: 60,
+    i: [["Beef sirloin", 400, "g", 205, "M"], ["Tomato pasta sauce", 200, "g", 40, "K"], ["Potatoes", 250, "g", 30, "P"], ["Carrots", 1, "pc", 15, "P"], ["Bell pepper", 1, "pc", 35, "P"], ["Liver spread", 2, "tbsp", 18, "K"], ["Cheddar cheese", 40, "g", 20, "D"], ["Garlic", 4, "cloves", 6, "P"], ["Onion", 1, "pc", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Sear cubed beef in 1 tbsp oil until browned; set aside.", "Sauté onion and garlic 2 min, return beef, and add tomato sauce plus 1.5 cups water. Simmer 35–40 min until tender.", "Add cubed potatoes and carrots; cook 10 min.", "Stir in liver spread, bell pepper, and grated cheese; simmer 5 min until rich and thick. Serve with rice."],
+  },
+  {
+    n: "Pork menudo",
+    c: "Filipino",
+    p: "Pork",
+    t: 45,
+    i: [["Pork chops", 400, "g", 130, "M"], ["Potatoes", 200, "g", 24, "P"], ["Carrots", 1, "pc", 15, "P"], ["Bell pepper", 1, "pc", 35, "P"], ["Tomato pasta sauce", 200, "g", 40, "K"], ["Soy sauce", 2, "tbsp", 6, "K"], ["Garlic", 4, "cloves", 6, "P"], ["Onion", 1, "pc", 10, "P"], ["Green peas (canned or frozen)", 80, "g", 32, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Cube pork and marinate with soy sauce and pepper 10 min.", "Sauté garlic and onion 2 min, then brown pork 5 min.", "Pour in tomato sauce and 1 cup water. Simmer covered 25 min until tender.", "Add potatoes and carrots for 8 min, then bell pepper and peas for 3 min. Serve over rice."],
+  },
+  {
+    n: "Pancit bihon guisado",
+    c: "Filipino",
+    p: "Chicken",
+    t: 30,
+    i: [["Bihon", 200, "g", 35, "K"], ["Chicken breast", 250, "g", 75, "M"], ["Cabbage", 200, "g", 24, "P"], ["Carrots", 1, "pc", 15, "P"], ["Baguio beans", 120, "g", 18, "P"], ["Soy sauce", 3, "tbsp", 9, "K"], ["Oyster sauce", 2, "tbsp", 10, "K"], ["Garlic", 4, "cloves", 6, "P"], ["Onion", 1, "pc", 10, "P"], ["Calamansi", 4, "pcs", 8, "P"]],
+    s: ["Soak bihon noodles in warm water 8 min, then drain.", "Sauté garlic, onion, and sliced chicken breast 5 min until cooked.", "Add julienned carrots, Baguio beans, and shredded cabbage; stir-fry 3 min.", "Pour in 1.5 cups water, soy sauce, and oyster sauce. Toss in drained noodles and stir 3–4 min until absorbed. Serve with calamansi."],
+  },
+  {
+    n: "Pork giniling",
+    c: "Filipino",
+    p: "Pork",
+    t: 30,
+    i: [["Ground pork", 350, "g", 110, "M"], ["Potatoes", 200, "g", 24, "P"], ["Carrots", 1, "pc", 15, "P"], ["Tomato pasta sauce", 180, "g", 36, "K"], ["Garlic", 4, "cloves", 6, "P"], ["Onion", 1, "pc", 10, "P"], ["Soy sauce", 1.5, "tbsp", 5, "K"], ["Green peas (canned or frozen)", 60, "g", 24, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Sauté minced garlic and diced onion 2 min in 1 tbsp oil.", "Add ground pork and brown 5 min, breaking up clumps.", "Stir in soy sauce, tomato sauce, and 1/2 cup water; simmer 10 min.", "Add diced potatoes and carrots for 8 min, then peas for 2 min. Serve with steamed rice."],
+  },
+  {
+    n: "Bangus sisig",
+    c: "Filipino",
+    p: "Seafood",
+    t: 25,
+    i: [["Bangus belly", 350, "g", 120, "S"], ["Onion", 2, "pcs", 20, "P"], ["Siling labuyo", 2, "pcs", 4, "P"], ["Calamansi", 5, "pcs", 10, "P"], ["Mayonnaise", 2, "tbsp", 10, "K"], ["Soy sauce", 1.5, "tbsp", 5, "K"], ["Butter", 20, "g", 12, "D"], ["Eggs", 1, "pc", 10, "D"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Pan-fry bangus belly until crisp, then flake into bite-size chunks.", "Melt butter in a hot skillet and sauté diced onion and chopped chilies 2 min.", "Toss in flaked bangus, soy sauce, calamansi juice, and mayonnaise.", "Top with a fried egg and serve hot with steamed rice."],
+  },
+  {
+    n: "Chicken afritada",
+    c: "Filipino",
+    p: "Chicken",
+    t: 40,
+    i: [["Chicken thighs", 500, "g", 118, "M"], ["Tomato pasta sauce", 200, "g", 40, "K"], ["Potatoes", 250, "g", 30, "P"], ["Carrots", 1, "pc", 15, "P"], ["Bell pepper", 1, "pc", 35, "P"], ["Garlic", 4, "cloves", 6, "P"], ["Onion", 1, "pc", 10, "P"], ["Fish sauce", 1, "tbsp", 4, "K"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Brown chicken thighs in 1 tbsp oil 5 min, then set aside.", "Sauté onion and garlic 2 min. Return chicken and add tomato sauce, 1 cup water, and fish sauce.", "Simmer covered 20 min, then add potatoes and carrots for 8 min.", "Toss in bell pepper for 2 min until tender-crisp. Serve with rice."],
+  },
+  {
+    n: "Beef gyudon rice bowl",
+    c: "Japanese",
+    p: "Beef",
+    t: 20,
+    i: [["Beef sirloin, thin sliced", 300, "g", 155, "M"], ["Onion", 1, "pc", 10, "P"], ["Soy sauce", 3, "tbsp", 9, "K"], ["Ginger", 1, "thumb", 8, "P"], ["Eggs", 2, "pcs", 20, "D"], ["Spring onion", 1, "bunch", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Simmer sliced onion in 3/4 cup water, soy sauce, 1 tbsp sugar, and grated ginger for 5 min.", "Add thinly sliced beef and cook gently 3–4 min until just cooked through.", "Serve beef and savory broth over bowls of hot steamed rice.", "Top with soft-cooked eggs and sliced spring onions."],
+  },
+  {
+    n: "Chicken oyakodon",
+    c: "Japanese",
+    p: "Chicken",
+    t: 25,
+    i: [["Chicken thighs", 350, "g", 85, "M"], ["Eggs", 3, "pcs", 30, "D"], ["Onion", 1, "pc", 10, "P"], ["Soy sauce", 2.5, "tbsp", 8, "K"], ["Spring onion", 1, "bunch", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Simmer sliced onion in 2/3 cup water, soy sauce, and 1 tbsp sugar for 4 min.", "Add bite-size chicken thighs and simmer 6–7 min until cooked through.", "Pour lightly beaten eggs over chicken, cover 1–2 min until softly set.", "Slide over steamed rice and garnish with spring onions."],
+  },
+  {
+    n: "Kimchi fried rice with egg",
+    c: "Korean",
+    p: "Pork",
+    t: 20,
+    i: [["Kimchi", 180, "g", 95, "B"], ["Bacon", 120, "g", 88, "M"], ["Rice (uncooked)", 220, "g", 17, "K"], ["Gochujang", 1, "tbsp", 18, "K"], ["Sesame oil", 1, "tsp", 8, "K"], ["Eggs", 2, "pcs", 20, "D"], ["Spring onion", 1, "bunch", 10, "P"]],
+    s: ["Cook and cool rice (or use day-old rice). Chop kimchi and bacon.", "Crisp bacon in a skillet 3 min, then stir-fry chopped kimchi 3 min.", "Add rice and gochujang; stir-fry on high heat 4 min until lightly toasted.", "Drizzle sesame oil, top with fried eggs and spring onion."],
+  },
+  {
+    n: "Pad Thai with shrimp",
+    c: "Thai",
+    p: "Seafood",
+    t: 25,
+    i: [["Bihon", 180, "g", 32, "K"], ["Shrimp", 250, "g", 135, "S"], ["Eggs", 2, "pcs", 20, "D"], ["Firm tofu", 120, "g", 16, "D"], ["Fish sauce", 2, "tbsp", 8, "K"], ["Roasted peanuts", 3, "tbsp", 12, "K"], ["Spring onion", 1, "bunch", 10, "P"], ["Calamansi", 4, "pcs", 8, "P"]],
+    s: ["Soak rice noodles in warm water until pliable, then drain.", "Mix sauce: fish sauce, 1.5 tbsp sugar, 2 tbsp vinegar or tamarind, and 2 tbsp water.", "Sear cubed tofu and shrimp in a hot wok; push aside and scramble eggs.", "Toss in noodles and sauce 2–3 min until absorbed. Top with peanuts, spring onion, and calamansi."],
+  },
+  {
+    n: "Thai green curry chicken",
+    c: "Thai",
+    p: "Chicken",
+    t: 30,
+    i: [["Chicken thighs", 450, "g", 108, "M"], ["Coconut milk", 250, "ml", 42, "K"], ["Bell pepper", 1, "pc", 35, "P"], ["Baguio beans", 150, "g", 22, "P"], ["Basil", 1, "bunch", 20, "P"], ["Curry powder", 1.5, "tbsp", 18, "K"], ["Fish sauce", 1.5, "tbsp", 6, "K"], ["Garlic", 3, "cloves", 5, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Sauté minced garlic and curry paste/powder in 2 tbsp thick coconut milk 2 min until fragrant.", "Add sliced chicken thighs and cook 4 min.", "Pour in remaining coconut milk, 1/2 cup water, and fish sauce; simmer 12 min.", "Add green beans and bell pepper for 4 min, finish with basil leaves, and serve with rice."],
+  },
+  {
+    n: "Kung pao chicken",
+    c: "Chinese",
+    p: "Chicken",
+    t: 25,
+    i: [["Chicken thighs", 450, "g", 108, "M"], ["Bell pepper", 1, "pc", 35, "P"], ["Roasted peanuts", 4, "tbsp", 16, "K"], ["Soy sauce", 2.5, "tbsp", 8, "K"], ["Garlic", 4, "cloves", 6, "P"], ["Ginger", 1, "thumb", 8, "P"], ["Cornstarch", 1, "tbsp", 3, "K"], ["Spring onion", 1, "bunch", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Toss cubed chicken with 1 tbsp soy sauce and 1 tsp cornstarch.", "Whisk remaining soy sauce, 1 tbsp vinegar, 1 tbsp sugar, 1 tsp cornstarch, and 3 tbsp water.", "Stir-fry chicken over high heat 4–5 min until browned. Add garlic, ginger, and diced bell pepper for 2 min.", "Pour in sauce and peanuts, toss 1 min until glossy, and serve over rice."],
+  },
+  {
+    n: "Mapo tofu",
+    c: "Chinese",
+    p: "Vegetable",
+    t: 20,
+    i: [["Firm tofu", 350, "g", 42, "D"], ["Button mushrooms", 150, "g", 60, "P"], ["Garlic", 4, "cloves", 6, "P"], ["Ginger", 1, "thumb", 8, "P"], ["Gochujang", 1, "tbsp", 18, "K"], ["Soy sauce", 2, "tbsp", 6, "K"], ["Cornstarch", 1, "tbsp", 3, "K"], ["Spring onion", 1, "bunch", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Cube tofu and finely chop mushrooms.", "Sauté garlic, ginger, and chopped mushrooms 4 min until golden.", "Stir in gochujang, soy sauce, and 3/4 cup water. Gently slide in tofu cubes and simmer 5 min.", "Thicken with 1 tbsp cornstarch mixed in 2 tbsp water. Top with spring onions and serve over rice."],
+  },
+  {
+    n: "Creamy chicken Alfredo pasta",
+    c: "Italian",
+    p: "Chicken",
+    t: 25,
+    i: [["Spaghetti", 200, "g", 28, "K"], ["Chicken breast", 300, "g", 88, "M"], ["All-purpose cream", 150, "ml", 30, "D"], ["Butter", 30, "g", 18, "D"], ["Grated parmesan", 40, "g", 40, "D"], ["Garlic", 3, "cloves", 5, "P"], ["Parsley", 1, "bunch", 15, "P"]],
+    s: ["Boil pasta in salted water until al dente, saving 1/2 cup pasta water.", "Sear seasoned sliced chicken breast in 1 tbsp oil 5–6 min until golden; set aside.", "Melt butter, sauté garlic 30 sec, pour in cream and parmesan, and simmer 2 min.", "Toss pasta and chicken in the sauce with splashes of pasta water. Garnish with parsley."],
+  },
+  {
+    n: "Honey garlic glazed salmon",
+    c: "Western",
+    p: "Seafood",
+    t: 20,
+    i: [["Salmon fillet", 320, "g", 340, "S"], ["Honey", 2, "tbsp", 16, "K"], ["Soy sauce", 2, "tbsp", 6, "K"], ["Garlic", 4, "cloves", 6, "P"], ["Lemon", 1, "pc", 20, "P"], ["Broccoli", 200, "g", 56, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Pat salmon dry and season with salt and pepper. Mix honey, soy sauce, minced garlic, and lemon juice.", "Sear salmon skin-side down 4 min, flip and pour glaze into the pan.", "Baste salmon 3–4 min until cooked through and glaze is syrupy.", "Steam broccoli 3 min and serve alongside salmon and steamed rice."],
+  },
+  {
+    n: "Chicken quesadillas",
+    c: "Mexican",
+    p: "Chicken",
+    t: 20,
+    i: [["Chicken breast", 300, "g", 88, "M"], ["Taco shells or tortillas", 4, "pcs", 52, "B"], ["Cheddar cheese", 100, "g", 50, "D"], ["Bell pepper", 1, "pc", 35, "P"], ["Onion", 1, "pc", 10, "P"], ["Taco seasoning", 1, "pack", 40, "K"]],
+    s: ["Dice chicken, bell pepper, and onion. Sauté with taco seasoning 6 min until cooked.", "Lay a tortilla in a dry skillet, scatter cheese and half the chicken filling, and fold.", "Toast 2 min per side until crisp and cheese melts.", "Slice into wedges and serve warm."],
+  },
+  {
+    n: "Butter chicken",
+    c: "Indian",
+    p: "Chicken",
+    t: 35,
+    i: [["Chicken thighs", 450, "g", 108, "M"], ["Tomato pasta sauce", 200, "g", 40, "K"], ["All-purpose cream", 100, "ml", 20, "D"], ["Butter", 30, "g", 18, "D"], ["Curry powder", 2, "tbsp", 24, "K"], ["Garlic", 4, "cloves", 6, "P"], ["Ginger", 1, "thumb", 8, "P"], ["Onion", 1, "pc", 10, "P"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Brown cubed chicken thighs in 1 tbsp butter 5 min; set aside.", "Sauté onion, garlic, ginger, and curry powder in remaining butter 3 min.", "Add tomato sauce and 1/2 cup water; simmer 10 min, then return chicken for 8 min.", "Swirl in cream, simmer 2 min, and serve hot with rice."],
+  },
+  {
+    n: "Garlic tofu and broccoli bowl",
+    c: "Chinese",
+    p: "Vegetable",
+    t: 25,
+    i: [["Firm tofu", 300, "g", 36, "D"], ["Broccoli", 250, "g", 70, "P"], ["Carrots", 1, "pc", 15, "P"], ["Soy sauce", 2.5, "tbsp", 8, "K"], ["Oyster sauce", 1, "tbsp", 5, "K"], ["Garlic", 4, "cloves", 6, "P"], ["Cornstarch", 1.5, "tbsp", 4, "K"], ["Rice (uncooked)", 200, "g", 15, "K"]],
+    s: ["Cube pressed tofu, toss with 1 tbsp cornstarch, and pan-fry 6–7 min until crisp.", "Blanch broccoli florets and sliced carrot 2 min, then drain.", "Sauté garlic 30 sec, pour in soy sauce, oyster sauce, 1/2 cup water, and 1/2 tbsp cornstarch.", "Toss tofu and vegetables in the glossy garlic sauce and serve over rice."],
+  },
+];
+
+function parseMealDbToRecipe(meal, knownNames = []) {
+  if (!meal || !meal.strMeal) return null;
+  const rawLines = [];
+  for (let k = 1; k <= 20; k++) {
+    const ing = String(meal[`strIngredient${k}`] || "").trim();
+    const msr = String(meal[`strMeasure${k}`] || "").trim();
+    if (!ing) continue;
+    rawLines.push(msr ? `${msr} ${ing}` : ing);
+  }
+  const scale = 0.5; // TheMealDB recipes are typically ~4 servings -> scale to 2 pax
+  const parsed = rawLines.map((l) => parseIngredientLine(l, scale, knownNames)).filter(Boolean);
+  if (parsed.length < 3) return null;
+  const steps = String(meal.strInstructions || "")
+    .replace(/\r/g, "\n")
+    .split(/\n+/)
+    .map((x) => x.replace(/^\s*(?:step\s*)?\d+[\).:\-\s]+/i, "").trim())
+    .filter((x) => x.length >= 12)
+    .slice(0, 8);
+  const dishName = decodeHtmlEntities(meal.strMeal).trim();
+  const protein = inferProtein(dishName, parsed);
+  const cuisine = inferCuisine(meal.strArea || "", dishName, "");
+  const src = meal.strSource && /^https?:\/\//i.test(meal.strSource)
+    ? meal.strSource
+    : `https://www.themealdb.com/meal/${meal.idMeal}`;
+  return {
+    n: dishName,
+    c: cuisine,
+    p: protein,
+    t: 35,
+    i: parsed,
+    s: steps.length ? steps : ["Prepare all ingredients, cook protein until done, combine with sauce and vegetables, and serve warm."],
+    img: validWebImg(meal.strMealThumb) ? meal.strMealThumb : "",
+    src,
+    srcName: "TheMealDB",
+  };
+}
+
+async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownNames = []) {
+  const results = [];
+  const ids = [];
+  try {
+    const area = MEALDB_AREA_BY_CUISINE[String(cuisine || "").toLowerCase()];
+    const cat = MEALDB_CATEGORY_BY_PROTEIN[String(protein || "").toLowerCase()];
+    const urls = [];
+    if (area) urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?a=${encodeURIComponent(area)}`);
+    if (cat) urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?c=${encodeURIComponent(cat)}`);
+    if (!urls.length) {
+      const picks = ["Filipino", "Japanese", "Thai", "Italian", "Chinese", "Mexican", "Indian"];
+      const pick = picks[Math.floor(Math.random() * picks.length)];
+      urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?a=${encodeURIComponent(pick)}`);
+      urls.push("https://www.themealdb.com/api/json/v1/1/filter.php?c=Chicken");
+    }
+    const lists = await Promise.allSettled(
+      urls.map((u) => fetch(u, { headers: WIKI_HEADERS, signal: AbortSignal.timeout(4500) }).then((r) => (r.ok ? r.json() : null)))
+    );
+    const pool = [];
+    lists.forEach((r) => {
+      if (r.status === "fulfilled" && Array.isArray(r.value?.meals)) {
+        pool.push(...r.value.meals);
+      }
+    });
+    const shuffled = pool
+      .filter((m) => m && m.idMeal && m.strMeal && !existingSet.has(decodeHtmlEntities(m.strMeal).toLowerCase().trim()))
+      .sort(() => Math.random() - 0.5);
+    const seenIds = new Set();
+    for (const m of shuffled) {
+      if (ids.length >= needed + 3) break;
+      if (!seenIds.has(m.idMeal)) {
+        seenIds.add(m.idMeal);
+        ids.push(m.idMeal);
+      }
+    }
+    const details = await Promise.allSettled(
+      ids.map((id) =>
+        fetch(`https://www.themealdb.com/api/json/v1/1/lookup.php?i=${encodeURIComponent(id)}`, {
+          headers: WIKI_HEADERS,
+          signal: AbortSignal.timeout(4500),
+        }).then((r) => (r.ok ? r.json() : null))
+      )
+    );
+    for (const d of details) {
+      if (results.length >= needed) break;
+      const meal = d.status === "fulfilled" ? d.value?.meals?.[0] : null;
+      const rec = parseMealDbToRecipe(meal, knownNames);
+      if (!rec) continue;
+      const key = rec.n.toLowerCase().trim();
+      if (existingSet.has(key)) continue;
+      if (protein && rec.p.toLowerCase() !== protein.toLowerCase()) continue;
+      existingSet.add(key);
+      results.push(rec);
+    }
+  } catch {
+    // Fallback gracefully to curated recipes
+  }
+  return results;
+}
+
+app.post("/api/recipes/discover", requireFamilyAuth, async (req, res) => {
+  try {
+    const existingNames = Array.isArray(req.body?.existingNames) ? req.body.existingNames : [];
+    const cuisine = String(req.body?.cuisine || "").trim();
+    const protein = String(req.body?.protein || "").trim();
+    const count = Math.max(1, Math.min(10, Number(req.body?.count) || 5));
+    const knownNames = Array.isArray(req.body?.knownNames) ? req.body.knownNames.slice(0, 300) : [];
+
+    const existingSet = new Set(existingNames.map((n) => decodeHtmlEntities(String(n || "")).toLowerCase().trim()).filter(Boolean));
+    const curatedPool = DISCOVER_RECIPES.filter((r) => {
+      if (existingSet.has(r.n.toLowerCase().trim())) return false;
+      if (cuisine && r.c.toLowerCase() !== cuisine.toLowerCase()) return false;
+      if (protein && r.p.toLowerCase() !== protein.toLowerCase()) return false;
+      return true;
+    }).sort(() => Math.random() - 0.5);
+
+    const out = [];
+    const takeCurated = curatedPool.slice(0, Math.min(Math.ceil(count / 2), curatedPool.length));
+    for (const r of takeCurated) {
+      existingSet.add(r.n.toLowerCase().trim());
+      out.push({ ...r });
+    }
+
+    // Fetch live recipes from TheMealDB to fill the rest
+    const needMore = count - out.length;
+    if (needMore > 0) {
+      const live = await fetchMealDbDiscover(cuisine, protein, existingSet, needMore, knownNames);
+      out.push(...live);
+    }
+
+    // Fill any remaining slots from curated pool
+    if (out.length < count) {
+      for (const r of curatedPool) {
+        if (out.length >= count) break;
+        const k = r.n.toLowerCase().trim();
+        if (!existingSet.has(k)) {
+          existingSet.add(k);
+          out.push({ ...r });
+        }
+      }
+    }
+
+    // Resolve real food photo URLs for any discovered recipe missing an img
+    await Promise.all(
+      out.map(async (r) => {
+        if (r.img && validWebImg(r.img)) return;
+        const cands = await resolveDishPhotoCandidates(r.n, r.c, r.p).catch(() => []);
+        if (cands[0]?.url) r.img = cands[0].url;
+      })
+    );
+
+    return res.json({ ok: true, recipes: out });
+  } catch {
+    return res.status(502).json({ error: "Could not discover recipes right now. Please try again." });
   }
 });
 
