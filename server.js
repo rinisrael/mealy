@@ -63,6 +63,7 @@ app.use(express.json({ limit: "8mb" }));
 app.get("/sw.js", (_req, res) => {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Service-Worker-Allowed", "/");
   res.sendFile(path.join(__dirname, "public", "sw.js"));
 });
 
@@ -92,12 +93,12 @@ const LEGAL_STYLE = `body{margin:0;background:#F2F2F7;color:#1C1C1E;font:400 16p
 
 app.get("/privacy", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Privacy Policy — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Privacy Policy</h1><p class="meta">Effective date: December 2026 · Mealy</p><p>Mealy is a private family meal planner, grocery list, and kitchen inventory app. We collect only the minimum data needed to run your household planner and use zero third-party AI or advertising trackers.</p><h2>1. Information We Collect</h2><ul><li><strong>Account information:</strong> When you sign in with Google via Supabase Authentication, we receive your name, email address, and profile identifier to verify household access and label edits.</li><li><strong>Household planning data:</strong> Menus, recipes, pantry inventory, expiry dates, grocery checklists, food logs, and optional uploaded dish photos that you enter into the app.</li><li><strong>Camera &amp; Photos (optional):</strong> Accessed only when you tap to scan a barcode locally on your device or upload your own dish photo. Barcode numbers are looked up against the open Open Food Facts database; camera frames are never sent to AI models or third-party ad networks.</li></ul><h2>2. How We Use Data</h2><ul><li>Sync meal plans, grocery lists, recipes, and pantry items across your invited household members.</li><li>Look up barcode product metadata via Open Food Facts and read public factual ingredient metadata from recipe links you choose to import.</li><li>We do <strong>not</strong> sell personal data, run third-party ad trackers, or send your data to third-party AI providers.</li></ul><h2>3. Data Retention &amp; Account Deletion</h2><p>You can export all of your data or permanently delete your account access and household data at any time directly inside the app under <strong>Settings → Privacy &amp; Account → Delete account &amp; data</strong>, or by emailing the household administrator.</p><h2>4. Disclaimers</h2><p>Calorie, macronutrient, and Philippine peso (₱) cost figures are rough informational estimates only and are not medical, nutritional, or financial advice. Always verify allergen and food-safety expiry information directly on product packaging.</p><h2>5. Contact</h2><p>For privacy or data requests, contact <a href="mailto:eloraireneisrael@gmail.com">eloraireneisrael@gmail.com</a>.</p></div></main></body></html>`);
+  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Privacy Policy — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Privacy Policy</h1><p class="meta">Effective date: December 2026 · Mealy</p><p>Mealy is a private family meal planner, grocery list, and kitchen inventory app. We collect only the minimum data needed to run your household planner and use zero third-party AI or advertising trackers.</p><h2>1. Information We Collect</h2><ul><li><strong>Account information:</strong> When you sign in with Google via secure cloud authentication, we receive your name, email address, and profile identifier to verify household access and label edits.</li><li><strong>Household planning data:</strong> Menus, recipes, pantry inventory, expiry dates, grocery checklists, food logs, and optional uploaded dish photos that you enter into the app.</li><li><strong>Camera &amp; Photos (optional):</strong> Accessed only when you tap to scan a barcode locally on your device or upload your own dish photo. Barcode numbers are looked up against the open Open Food Facts database; camera frames are never sent to AI models or third-party ad networks.</li></ul><h2>2. How We Use Data</h2><ul><li>Sync meal plans, grocery lists, recipes, and pantry items across your invited household members.</li><li>Look up barcode product metadata via Open Food Facts and read public factual ingredient metadata from recipe links you choose to import.</li><li>We do <strong>not</strong> sell personal data, run third-party ad trackers, or send your data to third-party AI providers.</li></ul><h2>3. Data Retention &amp; Account Deletion</h2><p>You can export all of your data or permanently delete your account access and household data at any time directly inside the app under <strong>Settings → Privacy &amp; Account → Delete account &amp; data</strong>, or by emailing the household administrator.</p><h2>4. Disclaimers</h2><p>Calorie, macronutrient, and Philippine peso (₱) cost figures are rough informational estimates only and are not medical, nutritional, or financial advice. Always verify allergen and food-safety expiry information directly on product packaging.</p><h2>5. Contact</h2><p>For privacy or data requests, contact <a href="mailto:eloraireneisrael@gmail.com">eloraireneisrael@gmail.com</a>.</p></div></main></body></html>`);
 });
 
 app.get("/terms", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Terms of Use — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Terms of Use</h1><p class="meta">Effective date: December 2026 · Mealy</p><h2>1. Household &amp; Personal Use</h2><p>Mealy is provided for personal and household meal planning, recipe organization, pantry tracking, and grocery management. Access is limited to authorized household accounts.</p><h2>2. Nutritional, Allergen &amp; Food Safety Notice</h2><p>Recipes, ingredient substitutions, expiry reminders, calorie/macro estimates, and cost estimates are provided for general convenience only. You are solely responsible for checking food allergies, safe cooking temperatures, and actual product expiration dates.</p><h2>3. Recipe Links &amp; Intellectual Property</h2><p>You retain ownership of original recipes, notes, and photos you add. When you import a recipe link, Mealy extracts only factual ingredient and timing metadata and links directly to the original publisher for full cooking instructions. Mealy does not copy third-party recipe prose or publisher photography. Sign-in and cloud sync are powered by Google and Supabase, and barcode lookups use Open Food Facts.</p><h2>4. Account Termination &amp; Data Deletion</h2><p>You may stop using Mealy and delete your account data at any time from <strong>Settings → Privacy &amp; Account</strong>.</p><h2>5. Contact</h2><p>Questions about these terms? Email <a href="mailto:eloraireneisrael@gmail.com">eloraireneisrael@gmail.com</a>.</p></div></main></body></html>`);
+  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Terms of Use — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Terms of Use</h1><p class="meta">Effective date: December 2026 · Mealy</p><h2>1. Household &amp; Personal Use</h2><p>Mealy is provided for personal and household meal planning, recipe organization, pantry tracking, and grocery management. Access is limited to authorized household accounts.</p><h2>2. Nutritional, Allergen &amp; Food Safety Notice</h2><p>Recipes, ingredient substitutions, expiry reminders, calorie/macro estimates, and cost estimates are provided for general convenience only. You are solely responsible for checking food allergies, safe cooking temperatures, and actual product expiration dates.</p><h2>3. Recipe Links &amp; Intellectual Property</h2><p>You retain ownership of original recipes, notes, and photos you add. When you import a recipe link, Mealy extracts only factual ingredient and timing metadata and links directly to the original publisher for full cooking instructions. Mealy does not copy third-party recipe prose or publisher photography. Sign-in and cloud sync are powered by Google and encrypted cloud storage, and barcode lookups use Open Food Facts.</p><h2>4. Account Termination &amp; Data Deletion</h2><p>You may stop using Mealy and delete your account data at any time from <strong>Settings → Privacy &amp; Account</strong>.</p><h2>5. Contact</h2><p>Questions about these terms? Email <a href="mailto:eloraireneisrael@gmail.com">eloraireneisrael@gmail.com</a>.</p></div></main></body></html>`);
 });
 
 async function requireFamilyAuth(req, res, next) {
@@ -854,7 +855,7 @@ app.post("/api/pantry/barcode", requireFamilyAuth, async (req, res) => {
 });
 
 const WIKI_HEADERS = { "User-Agent": "MealyDinnerPlanner/1.0 (https://github.com/rinisrael/mealy)" };
-const BAD_IMG_RE = /(logo|icon|flag|map|diagram|coat_of_arms|signature|chart|graph|silhouette|emblem|banner|placeholder|illustration|drawing|sketch|clipart|cartoon|vector|infographic|nutrition|schematic|coronavirus|pandemic|landmark|school_children|church|building|street|plaza|festival|portrait|statue|bridge|highway|hospital|municipality|hall|park|cathedral)/i;
+const BAD_IMG_RE = /(logo|icon|flag|map|diagram|coat_of_arms|signature|chart|graph|silhouette|emblem|banner|placeholder|illustration|drawing|sketch|clipart|clip_art|cartoon|vector|infographic|nutrition|schematic|engraving|watercolor|painting|artwork|botanical|herbarium|lithograph|woodcut|botany|flora|stamp|coin|poster|packaging|plate_|figure_|comic|emoji|hand[-_]?drawn|rendering|pixel|coronavirus|pandemic|landmark|school_children|church|building|street|plaza|festival|portrait|statue|bridge|highway|hospital|municipality|hall|park|cathedral)/i;
 
 const CURATED_DISH_PHOTOS = {
   "sinigang na salmon": {
@@ -1399,13 +1400,15 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
     if (area) urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?a=${encodeURIComponent(area)}`);
     if (cat) urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?c=${encodeURIComponent(cat)}`);
     if (!urls.length) {
-      const picks = ["Filipino", "Japanese", "Thai", "Italian", "Chinese", "Mexican", "Indian"];
-      const pick = picks[Math.floor(Math.random() * picks.length)];
-      urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?a=${encodeURIComponent(pick)}`);
-      urls.push("https://www.themealdb.com/api/json/v1/1/filter.php?c=Chicken");
+      const areas = ["Filipino", "Japanese", "Thai", "Italian", "Chinese", "Mexican", "Indian", "Vietnamese", "Greek", "Spanish", "French", "American", "Malaysian", "British"];
+      const cats = ["Chicken", "Beef", "Pork", "Seafood", "Vegetarian", "Pasta"];
+      const pickAreas = areas.sort(() => Math.random() - 0.5).slice(0, 2);
+      const pickCats = cats.sort(() => Math.random() - 0.5).slice(0, 2);
+      pickAreas.forEach((a) => urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?a=${encodeURIComponent(a)}`));
+      pickCats.forEach((c) => urls.push(`https://www.themealdb.com/api/json/v1/1/filter.php?c=${encodeURIComponent(c)}`));
     }
     const lists = await Promise.allSettled(
-      urls.map((u) => fetch(u, { headers: WIKI_HEADERS, signal: AbortSignal.timeout(4500) }).then((r) => (r.ok ? r.json() : null)))
+      urls.map((u) => fetch(u, { headers: WIKI_HEADERS, signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)))
     );
     const pool = [];
     lists.forEach((r) => {
@@ -1418,7 +1421,7 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
       .sort(() => Math.random() - 0.5);
     const seenIds = new Set();
     for (const m of shuffled) {
-      if (ids.length >= needed + 3) break;
+      if (ids.length >= needed + 8) break;
       if (!seenIds.has(m.idMeal)) {
         seenIds.add(m.idMeal);
         ids.push(m.idMeal);
@@ -1428,7 +1431,7 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
       ids.map((id) =>
         fetch(`https://www.themealdb.com/api/json/v1/1/lookup.php?i=${encodeURIComponent(id)}`, {
           headers: WIKI_HEADERS,
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(5000),
         }).then((r) => (r.ok ? r.json() : null))
       )
     );
@@ -1443,6 +1446,28 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
       existingSet.add(key);
       results.push(rec);
     }
+    // If still short and no specific filter was set, top up with live random meals
+    if (results.length < needed && !cuisine && !protein) {
+      const tries = Math.min(8, (needed - results.length) + 3);
+      const randCalls = await Promise.allSettled(
+        Array.from({ length: tries }, () =>
+          fetch("https://www.themealdb.com/api/json/v1/1/random.php", {
+            headers: WIKI_HEADERS,
+            signal: AbortSignal.timeout(5000),
+          }).then((r) => (r.ok ? r.json() : null))
+        )
+      );
+      for (const d of randCalls) {
+        if (results.length >= needed) break;
+        const meal = d.status === "fulfilled" ? d.value?.meals?.[0] : null;
+        const rec = parseMealDbToRecipe(meal, knownNames);
+        if (!rec) continue;
+        const key = rec.n.toLowerCase().trim();
+        if (existingSet.has(key)) continue;
+        existingSet.add(key);
+        results.push(rec);
+      }
+    }
   } catch {
     // Fallback gracefully to curated recipes
   }
@@ -1452,35 +1477,29 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
 app.post("/api/recipes/discover", requireFamilyAuth, async (req, res) => {
   try {
     const existingNames = Array.isArray(req.body?.existingNames) ? req.body.existingNames : [];
-    const cuisine = String(req.body?.cuisine || "").trim();
-    const protein = String(req.body?.protein || "").trim();
+    const rawCuisine = String(req.body?.cuisine || "").trim();
+    const rawProtein = String(req.body?.protein || "").trim();
+    const cuisine = /^(any|all)$/i.test(rawCuisine) ? "" : rawCuisine;
+    const protein = /^(any|all)$/i.test(rawProtein) ? "" : rawProtein;
     const count = Math.max(1, Math.min(10, Number(req.body?.count) || 5));
     const knownNames = Array.isArray(req.body?.knownNames) ? req.body.knownNames.slice(0, 300) : [];
 
     const existingSet = new Set(existingNames.map((n) => decodeHtmlEntities(String(n || "")).toLowerCase().trim()).filter(Boolean));
-    const curatedPool = DISCOVER_RECIPES.filter((r) => {
-      if (existingSet.has(r.n.toLowerCase().trim())) return false;
-      if (cuisine && r.c.toLowerCase() !== cuisine.toLowerCase()) return false;
-      if (protein && r.p.toLowerCase() !== protein.toLowerCase()) return false;
-      return true;
-    }).sort(() => Math.random() - 0.5);
-
     const out = [];
-    const takeCurated = curatedPool.slice(0, Math.min(Math.ceil(count / 2), curatedPool.length));
-    for (const r of takeCurated) {
-      existingSet.add(r.n.toLowerCase().trim());
-      out.push({ ...r });
-    }
 
-    // Fetch live recipes from TheMealDB to fill the rest
-    const needMore = count - out.length;
-    if (needMore > 0) {
-      const live = await fetchMealDbDiscover(cuisine, protein, existingSet, needMore, knownNames);
-      out.push(...live);
-    }
+    // Prioritize live open-license recipes from TheMealDB
+    const live = await fetchMealDbDiscover(cuisine, protein, existingSet, count, knownNames);
+    out.push(...live);
 
-    // Fill any remaining slots from curated pool
+    // Fill any remaining slots from curated fallback pool if live catalog came up short
     if (out.length < count) {
+      const curatedPool = DISCOVER_RECIPES.filter((r) => {
+        if (existingSet.has(r.n.toLowerCase().trim())) return false;
+        if (cuisine && r.c.toLowerCase() !== cuisine.toLowerCase()) return false;
+        if (protein && r.p.toLowerCase() !== protein.toLowerCase()) return false;
+        return true;
+      }).sort(() => Math.random() - 0.5);
+
       for (const r of curatedPool) {
         if (out.length >= count) break;
         const k = r.n.toLowerCase().trim();
@@ -1524,26 +1543,200 @@ const ITEM_ALIASES = {
   "rice": "white rice",
 };
 
-function cleanItemQuery(name) {
-  const base = String(name || "")
+const MEALDB_ITEM_MAP = {
+  "beef sirloin": ["Beef"],
+  "beef": ["Beef"],
+  "ground beef": ["Minced Beef", "Beef"],
+  "beef tapa": ["Beef"],
+  "pork chops": ["Pork Chops", "Pork"],
+  "pork ribs": ["Pork"],
+  "pork loin": ["Pork"],
+  "pork belly": ["Pork Belly", "Pork"],
+  "pork": ["Pork"],
+  "ground pork": ["Pork"],
+  "chicken thighs": ["Chicken Thighs", "Chicken"],
+  "chicken breast": ["Chicken Breast", "Chicken"],
+  "chicken": ["Chicken"],
+  "chicken broth cube": ["Chicken Stock Cube", "Chicken Stock"],
+  "salmon fillet": ["Salmon"],
+  "white fish fillet": ["White Fish", "Cod", "Tilapia"],
+  "shrimp": ["King Prawns", "Prawns"],
+  "cooked shrimp": ["King Prawns", "Prawns"],
+  "squid": ["Squid"],
+  "eggs": ["Egg"],
+  "egg": ["Egg"],
+  "garlic": ["Garlic"],
+  "onion": ["Onion"],
+  "red onion": ["Red Onion", "Onion"],
+  "spring onion": ["Spring Onions"],
+  "shallots": ["Shallots"],
+  "tomatoes": ["Tomatoes", "Tomato"],
+  "cherry tomatoes": ["Cherry Tomatoes", "Tomatoes"],
+  "potatoes": ["Potatoes"],
+  "sweet potato": ["Sweet Potatoes"],
+  "carrots": ["Carrots"],
+  "broccoli": ["Broccoli"],
+  "cauliflower": ["Cauliflower"],
+  "cabbage": ["Cabbage"],
+  "lettuce": ["Lettuce"],
+  "salad greens": ["Lettuce"],
+  "spinach": ["Spinach"],
+  "asparagus": ["Asparagus"],
+  "cucumber": ["Cucumber"],
+  "radish": ["Radish"],
+  "bell pepper": ["Red Pepper", "Bell Pepper"],
+  "green beans": ["Green Beans"],
+  "baguio beans": ["Green Beans"],
+  "green peas": ["Peas"],
+  "bok choy": ["Pak Choi"],
+  "pechay": ["Pak Choi"],
+  "button mushrooms": ["Mushrooms"],
+  "oyster mushrooms": ["Mushrooms"],
+  "shiitake mushrooms": ["Shiitake Mushrooms", "Mushrooms"],
+  "avocado": ["Avocado"],
+  "lemon": ["Lemon"],
+  "lime": ["Lime"],
+  "calamansi": ["Lime"],
+  "lemongrass": ["Lemongrass"],
+  "ginger": ["Ginger"],
+  "basil": ["Basil"],
+  "parsley": ["Parsley"],
+  "corn on the cob": ["Sweetcorn"],
+  "chili pepper": ["Red Chilli"],
+  "chili flakes": ["Chilli Powder"],
+  "siling labuyo": ["Red Chilli"],
+  "siling haba": ["Green Chilli"],
+  "soy sauce": ["Soy Sauce"],
+  "oyster sauce": ["Oyster Sauce"],
+  "fish sauce": ["Fish Sauce"],
+  "sesame oil": ["Sesame Oil"],
+  "olive oil": ["Olive Oil"],
+  "peanut butter": ["Peanut Butter"],
+  "honey": ["Honey"],
+  "ketchup": ["Tomato Ketchup"],
+  "mayonnaise": ["Mayonnaise"],
+  "butter": ["Butter"],
+  "milk": ["Milk"],
+  "heavy cream": ["Heavy Cream", "Double Cream"],
+  "all-purpose cream": ["Heavy Cream", "Double Cream"],
+  "evaporated milk": ["Evaporated Milk"],
+  "plain yogurt": ["Yogurt"],
+  "cheddar cheese": ["Cheddar Cheese"],
+  "mozzarella": ["Mozzarella"],
+  "grated parmesan": ["Parmesan"],
+  "coconut milk": ["Coconut Milk"],
+  "coconut cream": ["Coconut Cream"],
+  "cornstarch": ["Cornstarch"],
+  "flour": ["Plain Flour"],
+  "brown sugar": ["Brown Sugar"],
+  "curry powder": ["Curry Powder"],
+  "tamarind": ["Tamarind Paste"],
+  "sinigang mix": ["Tamarind Paste"],
+  "spaghetti": ["Spaghetti"],
+  "penne": ["Penne Rigate"],
+  "egg noodles": ["Egg Noodles"],
+  "rice vermicelli": ["Rice Noodles"],
+  "white rice": ["Rice"],
+  "rice": ["Rice"],
+  "firm tofu": ["Tofu"],
+  "tofu": ["Tofu"],
+  "pita bread": ["Pita Bread"],
+  "tortilla": ["Tortillas"],
+  "tortillas": ["Tortillas"],
+  "sliced bread": ["Bread"],
+  "baguette": ["Bread"],
+  "breadcrumbs": ["Breadcrumbs"],
+  "panko breadcrumbs": ["Panko Breadcrumbs", "Breadcrumbs"],
+  "bacon": ["Bacon"],
+  "ham": ["Ham"],
+  "chickpeas": ["Chickpeas"],
+  "pineapple": ["Pineapple"],
+  "pineapple tidbits": ["Pineapple"],
+  "mango": ["Mango"],
+  "ripe mango": ["Mango"],
+  "basil pesto": ["Pesto"],
+  "basil pesto jar": ["Pesto"],
+  "hoisin sauce": ["Hoisin Sauce"],
+  "zucchini": ["Zucchini"],
+  "chives": ["Chives"],
+  "turmeric": ["Turmeric"],
+};
+
+function toTitleWords(s) {
+  return String(s || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function cleanItemBase(name) {
+  return String(name || "")
     .toLowerCase()
     .split(",")[0]
     .replace(/\(.*?\)/g, " ")
-    .replace(/\b(uncooked|thin sliced|canned|frozen|grated|plain|firm|dried|mixed|cooking|all-purpose|small pack|jar)\b/g, " ")
+    .replace(/\b(uncooked|thin sliced|thin-sliced|canned|frozen|grated|plain|firm|dried|mixed|cooking|all-purpose|small pack|jar|fresh|ripe|boiled|regular|quick|chopped|sliced|diced|minced|peeled)\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function cleanItemQuery(name) {
+  const base = cleanItemBase(name);
   return ITEM_ALIASES[base] || base || String(name || "").trim();
+}
+
+async function checkMealDbIngredientUrl(candidate) {
+  const url = `https://www.themealdb.com/images/ingredients/${encodeURIComponent(candidate)}-Small.png`;
+  try {
+    const r = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(2500) });
+    const ct = r.headers.get("content-type") || "";
+    if (r.ok && /^image\//i.test(ct)) return url;
+  } catch {}
+  return "";
+}
+
+async function searchTheMealDbIngredientPhoto(name) {
+  const rawLow = String(name || "").toLowerCase().split(",")[0].replace(/\(.*?\)/g, " ").replace(/\s+/g, " ").trim();
+  const base = cleanItemBase(name);
+  const aliased = ITEM_ALIASES[base] || "";
+  const candidates = [];
+  const push = (v) => { if (v && !candidates.includes(v)) candidates.push(v); };
+
+  if (MEALDB_ITEM_MAP[rawLow]) MEALDB_ITEM_MAP[rawLow].forEach(push);
+  if (MEALDB_ITEM_MAP[base]) MEALDB_ITEM_MAP[base].forEach(push);
+  if (aliased && MEALDB_ITEM_MAP[aliased]) MEALDB_ITEM_MAP[aliased].forEach(push);
+
+  if (base) {
+    push(toTitleWords(base));
+    if (base.endsWith("s") && base.length > 3) push(toTitleWords(base.slice(0, -1)));
+  }
+  if (aliased) push(toTitleWords(aliased));
+
+  for (const cand of candidates.slice(0, 4)) {
+    const okUrl = await checkMealDbIngredientUrl(cand);
+    if (okUrl) return okUrl;
+  }
+  return "";
 }
 
 async function resolveItemPhoto(name) {
   const q = cleanItemQuery(name);
-  const ck = "item:" + q;
+  const ck = "item2:" + q;
   const hit = photoCache.get(ck);
-  if (hit !== undefined) return hit.url || "";
+  if (hit !== undefined && hit.url) return hit.url;
+  if (hit !== undefined && !hit.url && Date.now() - (hit.at || 0) < 60 * 60 * 1000) return "";
   try {
-    let list = await searchWikipediaImages(q, 240);
-    if (!list.length) list = await searchCommonsImages(`${q} food ingredient`, 240);
-    const url = list[0]?.url || "";
+    // 1. Prefer verified real studio ingredient photos from TheMealDB
+    let url = await searchTheMealDbIngredientPhoto(name);
+    // 2. Strict photograph-only fallback (JPEG/WebP only — blocks PNG drawings/illustrations/botanical plates)
+    if (!url) {
+      const photoOnly = (list) => list.filter((x) => /\.(jpe?g|webp)(\?|$)/i.test(x.url) && !BAD_IMG_RE.test(x.title || "") && !BAD_IMG_RE.test(x.url || ""));
+      let list = photoOnly(await searchWikipediaImages(q, 240));
+      if (!list.length) list = photoOnly(await searchCommonsImages(`${q} food ingredient photo`, 240));
+      if (!list.length) list = photoOnly(await searchCommonsImages(`${q} vegetable OR fruit OR spice OR sauce`, 240));
+      url = list[0]?.url || "";
+    }
     photoCache.set(ck, { url, at: Date.now() });
     return url;
   } catch {

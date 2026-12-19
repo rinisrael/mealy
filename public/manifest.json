@@ -9,6 +9,7 @@
   "orientation": "portrait-primary",
   "theme_color": "#0A7B74",
   "background_color": "#F2F2F7",
+  "prefer_related_applications": false,
   "categories": ["food", "lifestyle", "utilities"],
   "icons": [
     {
