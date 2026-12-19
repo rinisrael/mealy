@@ -1,6 +1,7 @@
-const CACHE_NAME = "mealy-static-v13";
+const CACHE_NAME = "mealy-static-v25";
 const STATIC_ASSETS = [
   "/manifest.json",
+  "/community-recipes.json",
   "/icon.svg",
   "/apple-touch-icon.png",
   "/pwa-192x192.png",

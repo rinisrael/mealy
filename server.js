@@ -1,4 +1,5 @@
 import express from "express";
+import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
@@ -98,7 +99,7 @@ app.get("/privacy", (_req, res) => {
 
 app.get("/terms", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Terms of Use — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Terms of Use</h1><p class="meta">Effective date: December 2026 · Mealy</p><h2>1. Household &amp; Personal Use</h2><p>Mealy is provided for personal and household meal planning, recipe organization, pantry tracking, and grocery management. Access is limited to authorized household accounts.</p><h2>2. Nutritional, Allergen &amp; Food Safety Notice</h2><p>Recipes, ingredient substitutions, expiry reminders, calorie/macro estimates, and cost estimates are provided for general convenience only. You are solely responsible for checking food allergies, safe cooking temperatures, and actual product expiration dates.</p><h2>3. Recipe Links &amp; Intellectual Property</h2><p>You retain ownership of original recipes, notes, and photos you add. When you import a recipe link, Mealy extracts only factual ingredient and timing metadata and links directly to the original publisher for full cooking instructions. Mealy does not copy third-party recipe prose or publisher photography. Sign-in and cloud sync are powered by Google and encrypted cloud storage, and barcode lookups use Open Food Facts.</p><h2>4. Account Termination &amp; Data Deletion</h2><p>You may stop using Mealy and delete your account data at any time from <strong>Settings → Privacy &amp; Account</strong>.</p><h2>5. Contact</h2><p>Questions about these terms? Email <a href="mailto:eloraireneisrael@gmail.com">eloraireneisrael@gmail.com</a>.</p></div></main></body></html>`);
+  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Terms of Use — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Terms of Use</h1><p class="meta">Effective date: December 2026 · Mealy</p><h2>1. Household &amp; Personal Use</h2><p>Mealy is provided for personal and household meal planning, recipe organization, kitchen inventory tracking, and grocery management. Access is limited to authorized household accounts.</p><h2>2. Nutritional, Allergen &amp; Food Safety Notice</h2><p>Recipes, ingredient substitutions, expiry reminders, calorie/macro estimates, and cost estimates are provided for general convenience only. You are solely responsible for checking food allergies, safe cooking temperatures, and actual product expiration dates.</p><h2>3. Recipe Links, Open Data &amp; Attribution</h2><p>You retain ownership of original recipes, notes, and photos you add. When you import a recipe link, Mealy extracts only factual ingredient and timing metadata and links directly to the original publisher for full cooking instructions. Open recipe datasets and food data used by Mealy include:</p><ul><li><strong>TheMealDB</strong> (<a href="https://www.themealdb.com" target="_blank" rel="noopener noreferrer">themealdb.com</a>) — open recipe discovery and ingredient imagery.</li><li><strong>UniTools Recipes</strong> (<a href="https://theunitools.com/recipes/" target="_blank" rel="noopener noreferrer">UniTools — theunitools.com</a>) — world recipe catalog licensed under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</li><li><strong>JSON Cookbook</strong> (<a href="https://github.com/micahcochran/json-cookbook" target="_blank" rel="noopener noreferrer">micahcochran/json-cookbook</a>) — Schema.org recipes under per-recipe Creative Commons and Public Domain licenses.</li><li><strong>Open Food Facts</strong> (<a href="https://world.openfoodfacts.org" target="_blank" rel="noopener noreferrer">world.openfoodfacts.org</a>) — open barcode product lookups.</li></ul><h2>4. Account Termination &amp; Data Deletion</h2><p>You may stop using Mealy and delete your account data at any time from <strong>Settings → Privacy &amp; Account</strong>.</p><h2>5. Contact</h2><p>Questions about these terms? Email <a href="mailto:eloraireneisrael@gmail.com">eloraireneisrael@gmail.com</a>.</p></div></main></body></html>`);
 });
 
 async function requireFamilyAuth(req, res, next) {
@@ -907,6 +908,7 @@ const MEALDB_CATEGORY_BY_PROTEIN = {
   pork: "Pork",
   seafood: "Seafood",
   vegetable: "Vegetarian",
+  dessert: "Dessert",
 };
 
 const MEALDB_AREA_BY_CUISINE = {
@@ -920,6 +922,8 @@ const MEALDB_AREA_BY_CUISINE = {
   indian: "Indian",
   vietnamese: "Vietnamese",
   mediterranean: "Greek",
+  "middle eastern": "Egyptian",
+  american: "American",
   western: "British",
 };
 
@@ -1474,6 +1478,17 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
   return results;
 }
 
+let COMMUNITY_POOL = [];
+try {
+  const commPath = path.join(__dirname, "public", "community-recipes.json");
+  if (fs.existsSync(commPath)) {
+    const parsed = JSON.parse(fs.readFileSync(commPath, "utf8"));
+    if (Array.isArray(parsed)) COMMUNITY_POOL = parsed;
+  }
+} catch {
+  COMMUNITY_POOL = [];
+}
+
 app.post("/api/recipes/discover", requireFamilyAuth, async (req, res) => {
   try {
     const existingNames = Array.isArray(req.body?.existingNames) ? req.body.existingNames : [];
@@ -1481,26 +1496,26 @@ app.post("/api/recipes/discover", requireFamilyAuth, async (req, res) => {
     const rawProtein = String(req.body?.protein || "").trim();
     const cuisine = /^(any|all)$/i.test(rawCuisine) ? "" : rawCuisine;
     const protein = /^(any|all)$/i.test(rawProtein) ? "" : rawProtein;
-    const count = Math.max(1, Math.min(10, Number(req.body?.count) || 5));
+    const count = Math.max(1, Math.min(20, Number(req.body?.count) || 5));
     const knownNames = Array.isArray(req.body?.knownNames) ? req.body.knownNames.slice(0, 300) : [];
 
     const existingSet = new Set(existingNames.map((n) => decodeHtmlEntities(String(n || "")).toLowerCase().trim()).filter(Boolean));
     const out = [];
 
-    // Prioritize live open-license recipes from TheMealDB
+    // Pull live open-license recipes from API
     const live = await fetchMealDbDiscover(cuisine, protein, existingSet, count, knownNames);
     out.push(...live);
 
-    // Fill any remaining slots from curated fallback pool if live catalog came up short
+    // Fill any remaining slots from community open-license repos (UniTools + JSON Cookbook) and curated pool
     if (out.length < count) {
-      const curatedPool = DISCOVER_RECIPES.filter((r) => {
-        if (existingSet.has(r.n.toLowerCase().trim())) return false;
-        if (cuisine && r.c.toLowerCase() !== cuisine.toLowerCase()) return false;
-        if (protein && r.p.toLowerCase() !== protein.toLowerCase()) return false;
+      const combinedPool = [...COMMUNITY_POOL, ...DISCOVER_RECIPES].filter((r) => {
+        if (!r || !r.n || existingSet.has(r.n.toLowerCase().trim())) return false;
+        if (cuisine && String(r.c || "").toLowerCase() !== cuisine.toLowerCase()) return false;
+        if (protein && String(r.p || "").toLowerCase() !== protein.toLowerCase()) return false;
         return true;
       }).sort(() => Math.random() - 0.5);
 
-      for (const r of curatedPool) {
+      for (const r of combinedPool) {
         if (out.length >= count) break;
         const k = r.n.toLowerCase().trim();
         if (!existingSet.has(k)) {
