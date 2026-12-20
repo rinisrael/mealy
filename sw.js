@@ -1,4 +1,4 @@
-const CACHE_NAME = "mealy-static-v26";
+const CACHE_NAME = "mealy-static-v28";
 const STATIC_ASSETS = [
   "./public/manifest.json",
   "./public/community-recipes.json",
@@ -35,7 +35,7 @@ self.addEventListener("fetch", (event) => {
   // Network-first for HTML navigation so auth callbacks and updates always stay fresh
   if (req.mode === "navigate" || url.pathname.endsWith("/") || url.pathname.endsWith("/index.html")) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-store" })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();

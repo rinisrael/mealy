@@ -1,8 +1,10 @@
-# Mealy
+# Mealy (v1.1.0)
 
 Dinner planner for 2. Plans menus, builds grocery lists, tracks pantry, stores recipes. Prices are rough ₱ estimates.
 
-Single static file (`index.html`). Data is stored in Supabase.
+Single-page web app (`index.html`) with Express backend (`server.js`). Data is stored in Supabase.
+
+> **Version 1.1.0** — See [CHANGELOG.md](./CHANGELOG.md) (or `/changelog` in the running app) for full release notes and changes from Version 1.0 to 1.1.
 
 ## Setup
 

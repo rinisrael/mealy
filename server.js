@@ -60,10 +60,11 @@ app.use((_req, res, next) => {
 });
 
 app.use(express.json({ limit: "8mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 app.get("/sw.js", (_req, res) => {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Cache-Control", "no-store");
   res.setHeader("Service-Worker-Allowed", "/");
   res.sendFile(path.join(__dirname, "sw.js"));
 });
@@ -90,6 +91,30 @@ app.get("/vendor/zxing.js", (_req, res) => {
   );
 });
 
+app.get("/vendor/react.js", (_req, res) => {
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(path.join(__dirname, "node_modules", "react", "umd", "react.production.min.js"));
+});
+
+app.get("/vendor/react-dom.js", (_req, res) => {
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(path.join(__dirname, "node_modules", "react-dom", "umd", "react-dom.production.min.js"));
+});
+
+app.get("/vendor/prop-types.js", (_req, res) => {
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(path.join(__dirname, "node_modules", "prop-types", "prop-types.min.js"));
+});
+
+app.get("/vendor/recharts.js", (_req, res) => {
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(path.join(__dirname, "node_modules", "recharts", "umd", "Recharts.js"));
+});
+
 const LEGAL_STYLE = `body{margin:0;background:#F2F2F7;color:#1C1C1E;font:400 16px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","DM Sans",system-ui,sans-serif;padding:24px 16px 64px}@media(prefers-color-scheme:dark){body{background:#000;color:#F5F5F7}.card{background:#1C1C1E;border-color:rgba(255,255,255,.12)}a{color:#4FD1C5}}main{max-width:720px;margin:0 auto}.card{background:#fff;border:1px solid rgba(60,60,67,.12);border-radius:18px;padding:22px 20px;box-shadow:0 2px 10px rgba(0,0,0,.04)}h1{margin:0 0 8px;font-size:28px;letter-spacing:-.02em}h2{margin:22px 0 6px;font-size:18px}p,li{margin:6px 0}ul{padding-left:20px}a{color:#0A7B74;text-decoration:none;font-weight:600}.meta{color:#6E6E73;font-size:13.5px;margin-bottom:18px}`;
 
 app.get("/privacy", (_req, res) => {
@@ -100,6 +125,11 @@ app.get("/privacy", (_req, res) => {
 app.get("/terms", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Terms of Use — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Terms of Use</h1><p class="meta">Effective date: December 2026 · Mealy</p><h2>1. Household &amp; Personal Use</h2><p>Mealy is provided for personal and household meal planning, recipe organization, kitchen inventory tracking, and grocery management. Access is limited to authorized household accounts.</p><h2>2. Nutritional, Allergen &amp; Food Safety Notice</h2><p>Recipes, ingredient substitutions, expiry reminders, calorie/macro estimates, and cost estimates are provided for general convenience only. You are solely responsible for checking food allergies, safe cooking temperatures, and actual product expiration dates.</p><h2>3. Recipe Links, Open Data &amp; Attribution</h2><p>You retain ownership of original recipes, notes, and photos you add. When you import a recipe link, Mealy extracts only factual ingredient and timing metadata and links directly to the original publisher for full cooking instructions. Open recipe datasets and food data used by Mealy include:</p><ul><li><strong>TheMealDB</strong> (<a href="https://www.themealdb.com" target="_blank" rel="noopener noreferrer">themealdb.com</a>) — open recipe discovery and ingredient imagery.</li><li><strong>UniTools Recipes</strong> (<a href="https://theunitools.com/recipes/" target="_blank" rel="noopener noreferrer">UniTools — theunitools.com</a>) — world recipe catalog licensed under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</li><li><strong>JSON Cookbook</strong> (<a href="https://github.com/micahcochran/json-cookbook" target="_blank" rel="noopener noreferrer">micahcochran/json-cookbook</a>) — Schema.org recipes under per-recipe Creative Commons and Public Domain licenses.</li><li><strong>Open Food Facts</strong> (<a href="https://world.openfoodfacts.org" target="_blank" rel="noopener noreferrer">world.openfoodfacts.org</a>) — open barcode product lookups.</li></ul><h2>4. Account Termination &amp; Data Deletion</h2><p>You may stop using Mealy and delete your account data at any time from <strong>Settings → Privacy &amp; Account</strong>.</p><h2>5. Contact</h2><p>Questions about these terms? Email <a href="mailto:eloraireneisrael@gmail.com">eloraireneisrael@gmail.com</a>.</p></div></main></body></html>`);
+});
+
+app.get("/changelog", (_req, res) => {
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Changelog (v1.1.0) — Mealy</title><style>${LEGAL_STYLE}</style></head><body><main><div class="card"><p><a href="/">← Back to Mealy</a></p><h1>Mealy Changelog</h1><p class="meta">Current version: v1.1.0 · Released December 20, 2026</p><h2>Version 1.1.0 — What’s New from v1.0</h2><h3>Added</h3><ul><li><strong>Halal Built-In System Tag (No Pork):</strong> Automatically tags all pork-free recipes across the catalog (excluding pork and pork-based ingredients like bacon, ham, lard, chorizo, liempo, and lechon kawali, while keeping non-pork dishes such as tuna/bangus/tofu sisig and beef/chicken alternatives). Available as a one-tap filter pill in Recipes, plus in the Meal Generator and Tag Manager.</li><li><strong>One-Tap Dietary Filter Pills:</strong> The Recipes quick-filter rail now surfaces one-tap pills for Halal and every custom dietary tag created in the Tag Manager, combinable with cuisine, style, folder, and protein filters.</li><li><strong>Sort by Ingredient Availability:</strong> Rank recipes by how many required ingredients are already in your pantry/inventory.</li><li><strong>Automatic System Tag Matching:</strong> Recipes automatically match existing system, dietary, and custom tags while remembering per-recipe manual removals.</li><li><strong>Recipe View vs. Edit Mode for Folders &amp; Tags:</strong> Tapping a folder or tag inside a recipe navigates directly to its collection page; a dedicated edit (pencil) icon toggles editing mode.</li></ul><h3>Changed</h3><ul><li><strong>Mobile-First Search &amp; Filter UI:</strong> Cleaner search row, collapsible Filters drawer, active filter summary bar, and compact quick-filter rail for less clutter on mobile.</li><li><strong>Philippines-Available Recipe Catalog:</strong> Removed 228 catalog recipes requiring ingredients unavailable in the Philippines without local alternatives (344 locally cookable recipes retained), added a PH ingredient availability guard to live discovery, and expanded local PH ingredient substitutes.</li><li><strong>Tag Pill Motion:</strong> Smooth non-zooming scaling transition and subtle hover highlight on recipe tag pills, respecting reduced-motion preferences.</li></ul><h3>Fixed</h3><ul><li><strong>True Meal Shuffling &amp; Reshuffling:</strong> Single-day swaps, full-plan shuffles, and multi-week generation now cycle across the full unseen recipe pool instead of looping between 2–3 recipes.</li><li><strong>Search Result Spacing:</strong> Fixed spacing between recipe names and metadata in search/picker rows.</li></ul><h2>Version 1.0.0 — Initial Release</h2><ul><li>Household meal planner &amp; calendar with customizable servings, leftover prioritization, and day skipping.</li><li>Smart grocery list with Philippine peso (₱) estimates, pantry inventory &amp; expiry tracking, ingredient swaps, and Open Food Facts barcode scanning.</li><li>Recipe book with custom folders, tags, favorites, notes, Cook Mode, and dish photos.</li><li>Supabase household sync, Siri/Alexa voice helpers, and offline-capable PWA support.</li></ul></div></main></body></html>`);
 });
 
 async function requireFamilyAuth(req, res, next) {
@@ -284,7 +314,7 @@ function decodeHtmlEntities(str = "") {
 async function fetchSafeHtml(rawUrl) {
   let current = await validatePublicUrl(rawUrl);
   const fetchHeaders = {
-    "User-Agent": "Mozilla/5.0 (compatible; MealyRecipeClipper/1.0; +https://mealy.app)",
+    "User-Agent": "Mozilla/5.0 (compatible; MealyRecipeClipper/1.1; +https://mealy.app)",
     Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
   };
@@ -855,7 +885,7 @@ app.post("/api/pantry/barcode", requireFamilyAuth, async (req, res) => {
   }
 });
 
-const WIKI_HEADERS = { "User-Agent": "MealyDinnerPlanner/1.0 (https://github.com/rinisrael/mealy)" };
+const WIKI_HEADERS = { "User-Agent": "MealyDinnerPlanner/1.1 (https://github.com/rinisrael/mealy)" };
 const BAD_IMG_RE = /(logo|icon|flag|map|diagram|coat_of_arms|signature|chart|graph|silhouette|emblem|banner|placeholder|illustration|drawing|sketch|clipart|clip_art|cartoon|vector|infographic|nutrition|schematic|engraving|watercolor|painting|artwork|botanical|herbarium|lithograph|woodcut|botany|flora|stamp|coin|poster|packaging|plate_|figure_|comic|emoji|hand[-_]?drawn|rendering|pixel|coronavirus|pandemic|landmark|school_children|church|building|street|plaza|festival|portrait|statue|bridge|highway|hospital|municipality|hall|park|cathedral)/i;
 
 const CURATED_DISH_PHOTOS = {
@@ -1439,11 +1469,41 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
         }).then((r) => (r.ok ? r.json() : null))
       )
     );
+const PH_ALT_OK_RE = /\b(rice|short-grain rice|spinach|kangkong|fish sauce|sour(ed)? cream|cream cheese|mozzarella|parmesan|cheddar|feta|tamarind|coriander|cilantro|lemon|lime|brown sugar|wheat flour|rum|chicken|beef|pork|taro|potato|chayote|sayote|tilapia|squid|tuna|mackerel|yoghurt|yogurt|butter|oil|margarine|spring onion|mustard greens|cabbage|foil|water|milk|apple juice|sugar|vinegar|shrimp|prawn|bread|soy sauce|stock|broth|paprika|salt|onion|garlic|tomato|carrot|ginger|egg|flour|cream|banana|coconut|peanut|cashew|almond|tofu|jalapeno|filo|watercress|macadamia)\b/i;
+const PH_UNAVAIL_ING_RE = [
+  /\b(reindeer|horsemeat|kazy|rabbit|veal|mutton|poussin|tail fat|suet|black pudding|haggis|venison|pheasant|kidneys?|aged salo|salo)\b/,
+  /\b(stockfish|salt cod|hilsa|herring|nile perch|pike-perch|trout|whitefish|roe or milt|small bony rockfish|small cold-water prawns|whitebait|carp|crayfish|maldive fish|cockles?|conch)\b/,
+  /\b(rookworst|kielbasa|merguez|morcilla|njegusi|white sausage|sausage casings?|smoked pork collar)\b/,
+  /\b(qurut|jameed|gjize|brynza|suluguni|kajmak|vacherin|kashkaval|cuajada|ayib|akkawi|datshi|bergkase|kefalotyri|oaxaca cheese|catupiry|paraguayan cheese|cheese curds?|skyr|katyk|matsoni|matsun|suzma|kefir|bulgarian white cheese|brined (white )?cheese|white brined cheese|salty white cheese|young salted cheese|frying cheese|curd cheese|rennet)\b/,
+  /\b(ackee|eru leaf|waterleaf|ugwu|bitterleaf|molokhia|bredes mafana|gundruk|fermented tea leaves|fermented locust beans?|egusi|palm fruit pulp|red palm oil|dende|gari|attieke|pounded cassava leaves|cassava dough|dried sorghum|sorghum)\b/,
+  /\b(teff|injera|ersho|freekeh|dzavar|kama flour|bran bors|devzira|spelt flour|rye malt|rye sourdough|rye starter|rye flour|dark rye bread|rye bread)\b/,
+  /\b(african aubergines?|matoke|yautia|name yam|hokkaido pumpkins?|dried porcini|celeriac|swede|parsnips?|rutabaga|turnips?|sorrel|lovage|summer savory|savory|water lily stems?)\b/,
+  /\b(haskap|lingonberr|bilberr|barberr|sour cherr|dried sour plums?|ripe yellow plums?|blackcurrant|dried pears?)\b/,
+  /\b(tomatillos?|poblanos?|ancho chill|guajillo|mulato chill|pasilla|cobanero|aji|locoto|hot cherry pepper|masa harina|masarepa|arepas?|tamalitos?|hominy|dried guascas|precooked corn flour)\b/,
+  /\b(fabes beans?|dried fava beans?|lupini|grey peas?|ful medames|ground dried okra|soured cabbage|soured turnip|cucumber brine|sauerkraut)\b/,
+  /\b(prahok|padaek|shito sauce|salsa lizano|niter kibbeh|berbere|mitmita|ras el hanout|baharat|khmeli suneli|hawaij|bizar spice|char masala|durban curry|biber salcasi|aleppo pepper|zhug|harissa|amba|mahlab|loomi|dried limes?|lemon myrtle|timur pepper|marigold petals?|nigella|sumac|pomegranate molasses|dried pomegranate|preserved lemons?|seven-spice|goraka|horseradish|juniper berries?|rose\s?water|orange blossom water)\b/,
+  /\b(kataifi|somun|taboon|fatir|corek|lavash|warqa|malsouka|aquavit|rakija|kirsch|anise liqueur|dark belgian beer|tej|vine leaves|smoking wood chips|hickory or apple wood)\b/,
+];
+
+function isPhAvailableRecipe(rec) {
+  if (!rec || !Array.isArray(rec.i)) return false;
+  for (const row of rec.i) {
+    const s = String(row?.[0] || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    if (!s) continue;
+    if (/\bor\b/.test(s)) {
+      const parts = s.split(/\bor\b/).map((x) => x.trim()).filter(Boolean);
+      if (parts.some((x) => !PH_UNAVAIL_ING_RE.some((re) => re.test(x)) && PH_ALT_OK_RE.test(x))) continue;
+    }
+    if (PH_UNAVAIL_ING_RE.some((re) => re.test(s))) return false;
+  }
+  return true;
+}
+
     for (const d of details) {
       if (results.length >= needed) break;
       const meal = d.status === "fulfilled" ? d.value?.meals?.[0] : null;
       const rec = parseMealDbToRecipe(meal, knownNames);
-      if (!rec) continue;
+      if (!rec || !isPhAvailableRecipe(rec)) continue;
       const key = rec.n.toLowerCase().trim();
       if (existingSet.has(key)) continue;
       if (protein && rec.p.toLowerCase() !== protein.toLowerCase()) continue;
@@ -1465,7 +1525,7 @@ async function fetchMealDbDiscover(cuisine, protein, existingSet, needed, knownN
         if (results.length >= needed) break;
         const meal = d.status === "fulfilled" ? d.value?.meals?.[0] : null;
         const rec = parseMealDbToRecipe(meal, knownNames);
-        if (!rec) continue;
+        if (!rec || !isPhAvailableRecipe(rec)) continue;
         const key = rec.n.toLowerCase().trim();
         if (existingSet.has(key)) continue;
         existingSet.add(key);
@@ -2772,7 +2832,18 @@ function handleVoiceRequest(req, res) {
 app.get("/api/voice", requireVoiceKey, handleVoiceRequest);
 app.post("/api/voice", requireVoiceKey, handleVoiceRequest);
 
-// Alexa Custom Skill webhook endpoint
+// Alexa Custom Skill webhook endpoint (GET health check + POST Alexa JSON)
+app.get("/api/alexa", requireVoiceKey, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    ok: true,
+    service: "Mealy Alexa Skill Endpoint",
+    ready: true,
+    synced: !!voiceStore.snapshot,
+    syncedAt: voiceStore.snapshot?.syncedAt || null,
+  });
+});
+
 app.post("/api/alexa", requireVoiceKey, (req, res) => {
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const reqType = body.request?.type || "";
