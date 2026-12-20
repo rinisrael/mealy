@@ -65,7 +65,7 @@ app.get("/sw.js", (_req, res) => {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Service-Worker-Allowed", "/");
-  res.sendFile(path.join(__dirname, "public", "sw.js"));
+  res.sendFile(path.join(__dirname, "sw.js"));
 });
 
 app.get("/manifest.json", (_req, res) => {
@@ -1791,7 +1791,16 @@ app.post("/api/account/delete", requireFamilyAuth, async (req, res) => {
         fetch(`${SB_URL}/rest/v1/recipes?name=neq.__never__`, { method: "DELETE", headers: hdr }),
         fetch(`${SB_URL}/rest/v1/photos?slug=neq.__never__`, { method: "DELETE", headers: hdr }),
         fetch(`${SB_URL}/rest/v1/app_state?key=eq.main`, { method: "DELETE", headers: hdr }),
+        fetch(`${SB_URL}/rest/v1/app_state?key=eq.voice_state`, { method: "DELETE", headers: hdr }),
       ]);
+      voiceStore.voiceKey = "";
+      voiceStore.voiceKeySalt = "";
+      voiceStore.voiceKeyHash = "";
+      voiceStore.voiceKeyHint = "";
+      voiceStore.snapshot = null;
+      voiceStore.pending = [];
+      voiceStore.cookSession = { dishName: "", steps: [], stepIndex: 0, updatedAt: 0 };
+      try { if (fs.existsSync(VOICE_STORE_PATH)) fs.unlinkSync(VOICE_STORE_PATH); } catch {}
     } else if (email && !ALLOWED_EMAILS.includes(email)) {
       const r = await fetch(`${SB_URL}/rest/v1/app_state?key=eq.main&select=value`, { headers: hdr });
       const rows = r.ok ? await r.json().catch(() => []) : [];
@@ -1815,12 +1824,1060 @@ app.post("/api/account/delete", requireFamilyAuth, async (req, res) => {
   }
 });
 
+const VOICE_STORE_PATH = path.resolve(__dirname, ".mealy-voice-store.json");
+const VOICE_STATE_ROW_KEY = "voice_state";
+const voiceRateMap = new Map();
+let voiceCloudLoadedAt = 0;
+let voiceCloudLoadPromise = null;
+
+function hashVoiceKey(key, saltHex) {
+  return crypto.scryptSync(String(key || ""), String(saltHex || ""), 32).toString("hex");
+}
+
+function makeVoiceKeyHint(key) {
+  const s = String(key || "");
+  if (s.length < 10) return "••••••••";
+  return `${s.slice(0, 4)}••••••••••••${s.slice(-4)}`;
+}
+
+function loadVoiceStore() {
+  const def = {
+    voiceKey: "",
+    voiceKeySalt: "",
+    voiceKeyHash: "",
+    voiceKeyHint: "",
+    snapshot: null,
+    pending: [],
+    cookSession: { dishName: "", steps: [], stepIndex: 0, updatedAt: 0 },
+  };
+  try {
+    if (fs.existsSync(VOICE_STORE_PATH)) {
+      const raw = fs.readFileSync(VOICE_STORE_PATH, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        return {
+          voiceKey: typeof parsed.voiceKey === "string" ? parsed.voiceKey : "",
+          voiceKeySalt: typeof parsed.voiceKeySalt === "string" ? parsed.voiceKeySalt : "",
+          voiceKeyHash: typeof parsed.voiceKeyHash === "string" ? parsed.voiceKeyHash : "",
+          voiceKeyHint: typeof parsed.voiceKeyHint === "string" ? parsed.voiceKeyHint : "",
+          snapshot: parsed.snapshot && typeof parsed.snapshot === "object" ? parsed.snapshot : null,
+          pending: Array.isArray(parsed.pending) ? parsed.pending.slice(-50) : [],
+          cookSession:
+            parsed.cookSession && typeof parsed.cookSession === "object"
+              ? {
+                  dishName: String(parsed.cookSession.dishName || ""),
+                  steps: Array.isArray(parsed.cookSession.steps) ? parsed.cookSession.steps.slice(0, 40) : [],
+                  stepIndex: Number.isInteger(parsed.cookSession.stepIndex) ? parsed.cookSession.stepIndex : 0,
+                  updatedAt: Number(parsed.cookSession.updatedAt) || 0,
+                }
+              : def.cookSession,
+        };
+      }
+    }
+  } catch {}
+  return def;
+}
+
+const voiceStore = loadVoiceStore();
+
+function extractBearerToken(req) {
+  const m = String(req?.headers?.authorization || "").match(/^Bearer\s+(.+)$/i);
+  return m && m[1] ? m[1].trim() : "";
+}
+
+function voiceKeyMatchesHash(candidate, saltHex, hashHex) {
+  if (!candidate || !saltHex || !hashHex || !/^[0-9a-f]{64}$/i.test(hashHex)) return false;
+  try {
+    const derived = crypto.scryptSync(String(candidate), String(saltHex), 32);
+    const expected = Buffer.from(hashHex, "hex");
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function buildCloudVoicePayload() {
+  // Never write plaintext voiceKey to Supabase; persist only salted scrypt hash + masked hint.
+  return {
+    voiceKeySalt: voiceStore.voiceKeySalt || "",
+    voiceKeyHash: voiceStore.voiceKeyHash || "",
+    voiceKeyHint: voiceStore.voiceKeyHint || "",
+    snapshot: voiceStore.snapshot || null,
+    pending: Array.isArray(voiceStore.pending) ? voiceStore.pending.slice(-50) : [],
+    cookSession: voiceStore.cookSession || { dishName: "", steps: [], stepIndex: 0, updatedAt: 0 },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function applyCloudVoiceRow(val) {
+  if (!val || typeof val !== "object") return;
+  if (typeof val.voiceKeySalt === "string" && typeof val.voiceKeyHash === "string" && val.voiceKeySalt && val.voiceKeyHash) {
+    voiceStore.voiceKeySalt = val.voiceKeySalt;
+    voiceStore.voiceKeyHash = val.voiceKeyHash;
+    voiceStore.voiceKeyHint = typeof val.voiceKeyHint === "string" ? val.voiceKeyHint : "";
+    // Clear local plaintext cache if it does not match the authoritative cloud hash
+    if (voiceStore.voiceKey && !voiceKeyMatchesHash(voiceStore.voiceKey, voiceStore.voiceKeySalt, voiceStore.voiceKeyHash)) {
+      voiceStore.voiceKey = "";
+    }
+  }
+  if (val.snapshot && typeof val.snapshot === "object") {
+    const cloudAt = Date.parse(val.snapshot.syncedAt || "") || 0;
+    const localAt = Date.parse(voiceStore.snapshot?.syncedAt || "") || 0;
+    if (!voiceStore.snapshot || cloudAt >= localAt) {
+      voiceStore.snapshot = val.snapshot;
+    }
+  }
+  if (Array.isArray(val.pending)) {
+    voiceStore.pending = val.pending.slice(-50);
+  }
+  if (val.cookSession && typeof val.cookSession === "object") {
+    const cloudCk = Number(val.cookSession.updatedAt) || 0;
+    const localCk = Number(voiceStore.cookSession?.updatedAt) || 0;
+    if (cloudCk >= localCk) {
+      voiceStore.cookSession = {
+        dishName: String(val.cookSession.dishName || ""),
+        steps: Array.isArray(val.cookSession.steps) ? val.cookSession.steps.slice(0, 40) : [],
+        stepIndex: Number.isInteger(val.cookSession.stepIndex) ? val.cookSession.stepIndex : 0,
+        updatedAt: cloudCk,
+      };
+    }
+  }
+}
+
+async function persistVoiceStoreToSupabase(bearerToken = "") {
+  const tokens = [];
+  const srv = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (srv) tokens.push(srv);
+  if (bearerToken) tokens.push(bearerToken);
+  tokens.push(SB_KEY);
+  const body = JSON.stringify([
+    {
+      key: VOICE_STATE_ROW_KEY,
+      value: buildCloudVoicePayload(),
+      updated_at: new Date().toISOString(),
+    },
+  ]);
+  for (const tok of [...new Set(tokens)]) {
+    try {
+      const r = await fetch(`${SB_URL}/rest/v1/app_state?on_conflict=key`, {
+        method: "POST",
+        headers: {
+          apikey: SB_KEY,
+          Authorization: `Bearer ${tok}`,
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates,return=minimal",
+        },
+        body,
+      });
+      if (r.ok) {
+        voiceCloudLoadedAt = Date.now();
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
+async function loadVoiceStoreFromSupabase(bearerToken = "", force = false) {
+  if (!force && voiceCloudLoadedAt > 0 && Date.now() - voiceCloudLoadedAt < 15_000) {
+    return true;
+  }
+  if (voiceCloudLoadPromise && !force) return voiceCloudLoadPromise;
+
+  const run = (async () => {
+    const tokens = [];
+    const srv = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+    if (srv) tokens.push(srv);
+    if (bearerToken) tokens.push(bearerToken);
+    tokens.push(SB_KEY);
+
+    for (const tok of [...new Set(tokens)]) {
+      try {
+        const r = await fetch(
+          `${SB_URL}/rest/v1/app_state?key=eq.${encodeURIComponent(VOICE_STATE_ROW_KEY)}&select=value`,
+          {
+            headers: {
+              apikey: SB_KEY,
+              Authorization: `Bearer ${tok}`,
+            },
+          }
+        );
+        if (!r.ok) continue;
+        const rows = await r.json().catch(() => []);
+        if (Array.isArray(rows) && rows[0]?.value && typeof rows[0].value === "object") {
+          applyCloudVoiceRow(rows[0].value);
+          voiceCloudLoadedAt = Date.now();
+          persistVoiceStoreLocal();
+          return true;
+        }
+        // Row does not exist yet in Supabase; if we have local legacy key/snapshot, migrate up once
+        if (Array.isArray(rows) && rows.length === 0) {
+          voiceCloudLoadedAt = Date.now();
+          if (voiceStore.voiceKey && (!voiceStore.voiceKeyHash || !voiceStore.voiceKeySalt)) {
+            voiceStore.voiceKeySalt = crypto.randomBytes(16).toString("hex");
+            voiceStore.voiceKeyHash = hashVoiceKey(voiceStore.voiceKey, voiceStore.voiceKeySalt);
+            voiceStore.voiceKeyHint = makeVoiceKeyHint(voiceStore.voiceKey);
+            persistVoiceStoreLocal();
+            await persistVoiceStoreToSupabase(bearerToken);
+          } else if (voiceStore.snapshot) {
+            await persistVoiceStoreToSupabase(bearerToken);
+          }
+          return true;
+        }
+      } catch {}
+    }
+    return false;
+  })();
+
+  voiceCloudLoadPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (voiceCloudLoadPromise === run) voiceCloudLoadPromise = null;
+  }
+}
+
+function persistVoiceStoreLocal() {
+  try {
+    const tmp = VOICE_STORE_PATH + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(voiceStore), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, VOICE_STORE_PATH);
+  } catch {}
+}
+
+function persistVoiceStore(bearerToken = "") {
+  persistVoiceStoreLocal();
+  return persistVoiceStoreToSupabase(bearerToken).catch(() => false);
+}
+
+function setNewVoiceKey(rawKey) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  voiceStore.voiceKey = rawKey;
+  voiceStore.voiceKeySalt = salt;
+  voiceStore.voiceKeyHash = hashVoiceKey(rawKey, salt);
+  voiceStore.voiceKeyHint = makeVoiceKeyHint(rawKey);
+}
+
+async function getOrCreateVoiceKey(bearerToken = "") {
+  const envKey = String(process.env.MEALY_VOICE_KEY || "").trim();
+  if (envKey.length >= 16) {
+    return {
+      voiceKey: envKey,
+      keyConfigured: true,
+      keyHint: makeVoiceKeyHint(envKey),
+      pinnedEnv: true,
+      persisted: true,
+    };
+  }
+
+  await loadVoiceStoreFromSupabase(bearerToken, false);
+
+  // If a hashed key already exists in cloud, NEVER overwrite/reset it automatically
+  if (voiceStore.voiceKeyHash && voiceStore.voiceKeySalt) {
+    const hasPlain =
+      voiceStore.voiceKey.length >= 16 &&
+      voiceKeyMatchesHash(voiceStore.voiceKey, voiceStore.voiceKeySalt, voiceStore.voiceKeyHash);
+    return {
+      voiceKey: hasPlain ? voiceStore.voiceKey : "",
+      keyConfigured: true,
+      keyHint: voiceStore.voiceKeyHint || "••••••••",
+      pinnedEnv: false,
+      persisted: true,
+    };
+  }
+
+  // First-time key creation
+  const fresh =
+    voiceStore.voiceKey && voiceStore.voiceKey.length >= 16
+      ? voiceStore.voiceKey
+      : crypto.randomBytes(24).toString("base64url");
+  setNewVoiceKey(fresh);
+  const saved = await persistVoiceStore(bearerToken);
+  return {
+    voiceKey: fresh,
+    keyConfigured: true,
+    keyHint: voiceStore.voiceKeyHint,
+    pinnedEnv: false,
+    persisted: !!saved,
+  };
+}
+
+function timingSafeKeyEqual(candidate, expected) {
+  if (!candidate || !expected) return false;
+  const h1 = crypto.createHash("sha256").update(String(candidate)).digest();
+  const h2 = crypto.createHash("sha256").update(String(expected)).digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+function checkVoiceRateLimit(req) {
+  const ip = String(req.ip || req.socket?.remoteAddress || "unknown");
+  const now = Date.now();
+  let entry = voiceRateMap.get(ip);
+  if (!entry || now - entry.start > 60_000) {
+    entry = { start: now, count: 0 };
+    voiceRateMap.set(ip, entry);
+  }
+  entry.count += 1;
+  if (voiceRateMap.size > 500) {
+    for (const [k, v] of voiceRateMap.entries()) {
+      if (now - v.start > 60_000) voiceRateMap.delete(k);
+    }
+  }
+  return entry.count <= 90;
+}
+
+function extractVoiceKey(req) {
+  const hKey = String(req.headers["x-voice-key"] || "").trim();
+  if (hKey) return hKey;
+  const auth = String(req.headers.authorization || "").trim();
+  const m = auth.match(/^Bearer\s+(.+)$/i);
+  if (m && m[1]) return m[1].trim();
+  const qKey = typeof req.query?.key === "string" ? req.query.key.trim() : "";
+  if (qKey) return qKey;
+  const bKey = typeof req.body?.key === "string" ? req.body.key.trim() : "";
+  return bKey;
+}
+
+async function requireVoiceKey(req, res, next) {
+  if (!checkVoiceRateLimit(req)) {
+    return res.status(429).json({ ok: false, error: "Too many voice requests. Please try again in a minute." });
+  }
+  const candidate = extractVoiceKey(req);
+  if (!candidate) {
+    return res.status(401).json({ ok: false, error: "Invalid or missing Voice Key." });
+  }
+
+  const envKey = String(process.env.MEALY_VOICE_KEY || "").trim();
+  if (envKey.length >= 16) {
+    if (!timingSafeKeyEqual(candidate, envKey)) {
+      return res.status(401).json({ ok: false, error: "Invalid or missing Voice Key." });
+    }
+    await loadVoiceStoreFromSupabase("", false);
+    return next();
+  }
+
+  await loadVoiceStoreFromSupabase("", false);
+  let valid = false;
+  if (voiceStore.voiceKeyHash && voiceStore.voiceKeySalt) {
+    valid = voiceKeyMatchesHash(candidate, voiceStore.voiceKeySalt, voiceStore.voiceKeyHash);
+  } else if (voiceStore.voiceKey && voiceStore.voiceKey.length >= 16) {
+    valid = timingSafeKeyEqual(candidate, voiceStore.voiceKey);
+  }
+
+  if (!valid) {
+    // Re-check Supabase once in case the key was just rotated on another instance
+    await loadVoiceStoreFromSupabase("", true);
+    if (voiceStore.voiceKeyHash && voiceStore.voiceKeySalt) {
+      valid = voiceKeyMatchesHash(candidate, voiceStore.voiceKeySalt, voiceStore.voiceKeyHash);
+    }
+  }
+
+  if (!valid) {
+    return res.status(401).json({ ok: false, error: "Invalid or missing Voice Key." });
+  }
+  return next();
+}
+
+function cleanSpeechText(s, maxLen = 220) {
+  return String(s || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sanitizeVoiceSnapshot(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const clampArr = (a, max) => (Array.isArray(a) ? a.slice(0, max) : []);
+  const mealsByDate = {};
+  if (raw.mealsByDate && typeof raw.mealsByDate === "object") {
+    for (const [d, entry] of Object.entries(raw.mealsByDate).slice(0, 35)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !entry || typeof entry !== "object") continue;
+      mealsByDate[d] = {
+        skipped: !!entry.skipped,
+        pax: Math.max(1, Math.min(20, Math.round(Number(entry.pax) || 2))),
+        note: cleanSpeechText(entry.note || "", 120),
+        dinners: clampArr(entry.dinners, 4).map((dn) => ({
+          name: cleanSpeechText(dn?.name || "", 120),
+          isSecond: !!dn?.isSecond,
+          done: !!dn?.done,
+          coveredBy: cleanSpeechText(dn?.coveredBy || "", 120),
+          time: Math.max(0, Math.min(600, Math.round(Number(dn?.time) || 0))),
+          ingredients: clampArr(dn?.ingredients, 45).map((ing) => cleanSpeechText(ing, 120)).filter(Boolean),
+          steps: clampArr(dn?.steps, 35).map((st) => cleanSpeechText(st, 420)).filter(Boolean),
+        })).filter((dn) => dn.name || dn.coveredBy),
+        extras: clampArr(entry.extras, 4).map((ex) => ({
+          slot: cleanSpeechText(ex?.slot || "", 24),
+          name: cleanSpeechText(ex?.name || "", 120),
+        })).filter((ex) => ex.slot && ex.name),
+      };
+    }
+  }
+  const groceries = clampArr(raw.groceries, 160)
+    .map((g) => ({
+      name: cleanSpeechText(g?.name || "", 90),
+      qty: cleanSpeechText(g?.qty || "", 40),
+      cat: cleanSpeechText(g?.cat || "", 32),
+      checked: !!g?.checked,
+    }))
+    .filter((g) => g.name);
+  const inventory = clampArr(raw.inventory, 260)
+    .map((it) => ({
+      name: cleanSpeechText(it?.name || "", 90),
+      qty: Number(it?.qty) || 0,
+      unit: cleanSpeechText(it?.unit || "", 24),
+      zone: cleanSpeechText(it?.zone || "Dry Pantry", 24),
+      status: cleanSpeechText(it?.status || "ok", 16),
+      label: cleanSpeechText(it?.label || "", 60),
+    }))
+    .filter((it) => it.name);
+  const leftovers = clampArr(raw.leftovers, 40)
+    .map((lv) => ({
+      name: cleanSpeechText(lv?.name || "", 100),
+      pax: Math.max(1, Math.min(20, Math.round(Number(lv?.pax) || 2))),
+      portions: Math.max(1, Math.min(30, Math.round(Number(lv?.portions) || 1))),
+      storage: lv?.storage === "freezer" ? "freezer" : "fridge",
+    }))
+    .filter((lv) => lv.name);
+  return {
+    todayIso: /^\d{4}-\d{2}-\d{2}$/.test(raw.todayIso || "") ? raw.todayIso : "",
+    tzOffsetMin: Number.isFinite(Number(raw.tzOffsetMin)) ? Math.max(-840, Math.min(840, Number(raw.tzOffsetMin))) : 0,
+    defaultPax: Math.max(1, Math.min(20, Math.round(Number(raw.defaultPax) || 2))),
+    syncedAt: new Date().toISOString(),
+    mealsByDate,
+    groceries,
+    inventory,
+    leftovers,
+  };
+}
+
+function householdTodayIso(snap) {
+  const off = Number(snap?.tzOffsetMin);
+  if (Number.isFinite(off)) {
+    // getTimezoneOffset() returns minutes behind UTC (e.g. -480 for UTC+8)
+    const d = new Date(Date.now() - off * 60_000);
+    return d.toISOString().slice(0, 10);
+  }
+  return snap?.todayIso || new Date().toISOString().slice(0, 10);
+}
+
+function addIsoDays(isoStr, delta) {
+  const [y, m, d] = isoStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return dt.toISOString().slice(0, 10);
+}
+
+function weekdayLabel(isoStr, todayIso) {
+  if (isoStr === todayIso) return "Today";
+  if (isoStr === addIsoDays(todayIso, 1)) return "Tomorrow";
+  const [y, m, d] = isoStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+}
+
+function joinSpeechList(items) {
+  const list = items.filter(Boolean);
+  if (!list.length) return "";
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  return `${list.slice(0, -1).join(", ")}, and ${list[list.length - 1]}`;
+}
+
+function describeDayMeals(snap, dateIso, labelWord) {
+  const day = snap.mealsByDate?.[dateIso];
+  if (!day) {
+    return `You don't have anything planned in Mealy for ${labelWord}.`;
+  }
+  if (day.skipped) {
+    return `Cooking is skipped for ${labelWord} in Mealy.${day.note ? ` Note: ${day.note}.` : ""}`;
+  }
+  const parts = [];
+  if (day.dinners?.length) {
+    const dinDesc = day.dinners.map((dn) => {
+      if (dn.coveredBy) return `${dn.coveredBy} from leftovers`;
+      return `${dn.name}${dn.done ? " (already marked cooked)" : ""}`;
+    });
+    const firstTime = day.dinners[0]?.time ? `, taking about ${day.dinners[0].time} minutes` : "";
+    parts.push(`For dinner ${labelWord}, you have ${joinSpeechList(dinDesc)} for ${day.pax} ${day.pax === 1 ? "person" : "people"}${firstTime}.`);
+  }
+  if (day.extras?.length) {
+    const exTxt = day.extras.map((e) => `${e.slot} is ${e.name}`);
+    parts.push(`Also planned: ${joinSpeechList(exTxt)}.`);
+  }
+  if (!parts.length) {
+    return `Nothing is scheduled for ${labelWord} yet.`;
+  }
+  if (day.note) parts.push(`Note: ${day.note}.`);
+  return parts.join(" ");
+}
+
+function findPrimaryDinner(snap, dateIso) {
+  const day = snap?.mealsByDate?.[dateIso];
+  if (!day || day.skipped || !Array.isArray(day.dinners) || !day.dinners.length) return null;
+  return { day, dinner: day.dinners[0] };
+}
+
+function routeNaturalVoiceQuery(qRaw) {
+  const q = cleanSpeechText(qRaw || "", 200).toLowerCase();
+  if (!q) return { action: "dinner_today" };
+  const addMatch = q.match(/\badd\s+(.+?)(?:\s+to\s+(?:my\s+|the\s+)?(?:grocery|groceries|shopping)(?:\s+list)?)?$/i);
+  if (addMatch && /\b(add|buy|need|put)\b/.test(q) && /\b(grocery|groceries|shopping|list)\b/.test(q)) {
+    return { action: "add_grocery", item: addMatch[1].trim() };
+  }
+  if (/\badd\s+/.test(q) && !/\b(recipe|dinner|meal)\b/.test(q)) {
+    return { action: "add_grocery", item: q.replace(/^.*?\badd\s+/i, "").replace(/\s+to\s+.*$/i, "").trim() };
+  }
+  const haveMatch = q.match(/\b(?:do we have|have any|got any|check(?: if we have)?|is there any|in (?:the )?(?:pantry|fridge|freezer|inventory))\s+(.+?)\??$/i);
+  if (haveMatch) {
+    return { action: "check_inventory", item: haveMatch[1].replace(/\b(left|in the fridge|in the pantry|in the freezer|in inventory|at home)\b/gi, "").trim() };
+  }
+  if (/\b(expir|use soon|going bad|spoil|freshness)\b/.test(q)) return { action: "expiring" };
+  if (/\b(mark|finish|finished|done|cooked)\b/.test(q) && /\b(dinner|meal|tonight|today|cooking)\b/.test(q)) return { action: "mark_cooked" };
+  if (/\b(next step|continue|what's next|whats next)\b/.test(q)) return { action: "next_step" };
+  if (/\b(previous step|go back|last step|prev step)\b/.test(q)) return { action: "prev_step" };
+  if (/\b(repeat|say that again|again)\b/.test(q)) return { action: "repeat_step" };
+  if (/\b(start cooking|cook mode|step by step|how do i cook|how to cook|steps|instructions)\b/.test(q)) return { action: "start_cooking" };
+  if (/\b(ingredient|what do i need|need to cook)\b/.test(q)) return { action: "ingredients" };
+  if (/\b(grocery|groceries|shopping list|need to buy|to buy)\b/.test(q)) return { action: "groceries" };
+  if (/\b(leftover|cooked food|freezer|ready to eat)\b/.test(q)) return { action: "leftovers" };
+  if (/\b(this week|week plan|weekly|menu for the week|next few days|planned this week)\b/.test(q)) return { action: "week_plan" };
+  if (/\b(tomorrow)\b/.test(q)) return { action: "dinner_tomorrow" };
+  return { action: "dinner_today" };
+}
+
+function executeVoiceCommand({ action, item = "", stepParam = "", query = "", sessionStep = null }) {
+  if (action === "ask" && query) {
+    const routed = routeNaturalVoiceQuery(query);
+    action = routed.action;
+    if (routed.item && !item) item = routed.item;
+  }
+
+  const snap = voiceStore.snapshot;
+  if (!snap) {
+    return {
+      ok: true,
+      title: "Mealy Not Synced Yet",
+      speech: "Mealy hasn't synced your meal plan to the voice server yet. Open Mealy once while signed in, and I'll be ready right away.",
+      keepSession: false,
+    };
+  }
+
+  const todayIso = householdTodayIso(snap);
+  const tomorrowIso = addIsoDays(todayIso, 1);
+
+  if (action === "dinner_today") {
+    return {
+      ok: true,
+      title: "Tonight's Dinner",
+      speech: describeDayMeals(snap, todayIso, "today"),
+      keepSession: false,
+    };
+  }
+
+  if (action === "dinner_tomorrow") {
+    return {
+      ok: true,
+      title: "Tomorrow's Meal",
+      speech: describeDayMeals(snap, tomorrowIso, "tomorrow"),
+      keepSession: false,
+    };
+  }
+
+  if (action === "week_plan") {
+    const lines = [];
+    for (let k = 0; k < 7; k++) {
+      const dIso = addIsoDays(todayIso, k);
+      const day = snap.mealsByDate?.[dIso];
+      const lbl = weekdayLabel(dIso, todayIso);
+      if (!day) continue;
+      if (day.skipped) {
+        lines.push(`${lbl} is skipped`);
+      } else if (day.dinners?.length) {
+        const names = day.dinners.map((dn) => (dn.coveredBy ? `${dn.coveredBy} leftovers` : dn.name));
+        lines.push(`${lbl}: ${joinSpeechList(names)}`);
+      }
+    }
+    return {
+      ok: true,
+      title: "This Week's Plan",
+      speech: lines.length
+        ? `Here is your menu for the next 7 days. ${lines.join(". ")}.`
+        : "You don't have any dinners planned for the next 7 days yet.",
+      keepSession: false,
+    };
+  }
+
+  if (action === "leftovers") {
+    const list = snap.leftovers || [];
+    if (!list.length) {
+      return {
+        ok: true,
+        title: "Cooked Food & Leftovers",
+        speech: "You don't have any cooked food or leftovers logged in Inventory right now.",
+        keepSession: false,
+      };
+    }
+    const items = list.slice(0, 6).map(
+      (lv) => `${lv.name} in the ${lv.storage}, ${lv.portions} ${lv.portions === 1 ? "meal" : "meals"} for ${lv.pax}`
+    );
+    return {
+      ok: true,
+      title: "Cooked Food & Leftovers",
+      speech: `You have ${list.length} ready-to-eat ${list.length === 1 ? "dish" : "dishes"}: ${joinSpeechList(items)}.`,
+      keepSession: false,
+    };
+  }
+
+  if (action === "ingredients") {
+    const found = findPrimaryDinner(snap, todayIso);
+    if (!found) {
+      return {
+        ok: true,
+        title: "Tonight's Ingredients",
+        speech: "There's no dinner scheduled for today, so there are no ingredients to read.",
+        keepSession: false,
+      };
+    }
+    const { day, dinner } = found;
+    if (dinner.coveredBy && !dinner.ingredients?.length) {
+      return {
+        ok: true,
+        title: "Tonight's Dinner",
+        speech: `Tonight is covered by ${dinner.coveredBy} from your leftovers, so no cooking ingredients are needed.`,
+        keepSession: false,
+      };
+    }
+    const ings = dinner.ingredients || [];
+    if (!ings.length) {
+      return {
+        ok: true,
+        title: dinner.name,
+        speech: `I couldn't find an ingredient list for ${dinner.name}.`,
+        keepSession: false,
+      };
+    }
+    return {
+      ok: true,
+      title: `Ingredients for ${dinner.name}`,
+      speech: `For ${dinner.name} for ${day.pax}, you need ${joinSpeechList(ings)}.`,
+      keepSession: false,
+    };
+  }
+
+  if (["start_cooking", "next_step", "prev_step", "repeat_step", "step"].includes(action)) {
+    const found = findPrimaryDinner(snap, todayIso);
+    const steps = found?.dinner?.steps?.length
+      ? found.dinner.steps
+      : voiceStore.cookSession?.steps || [];
+    const dishName = found?.dinner?.name || voiceStore.cookSession?.dishName || "tonight's dinner";
+    if (!steps.length) {
+      return {
+        ok: true,
+        title: "Step-by-Step Cooking",
+        speech: found
+          ? `Tonight's dinner is ${dishName}, which doesn't have built-in cooking steps saved yet. Open the recipe link in Mealy to follow along.`
+          : "There's no dinner planned for today to cook step-by-step.",
+        keepSession: false,
+      };
+    }
+
+    let idx = Number.isInteger(sessionStep) ? sessionStep : (voiceStore.cookSession?.dishName === dishName ? voiceStore.cookSession.stepIndex : 0);
+    if (action === "start_cooking") {
+      idx = 0;
+    } else if (action === "next_step") {
+      idx = idx + 1;
+    } else if (action === "prev_step") {
+      idx = Math.max(0, idx - 1);
+    } else if (action === "step") {
+      const sp = String(stepParam || "").trim().toLowerCase();
+      if (sp === "next") idx = idx + 1;
+      else if (sp === "prev" || sp === "previous") idx = Math.max(0, idx - 1);
+      else if (sp === "repeat") idx = Math.max(0, Math.min(steps.length - 1, idx));
+      else if (/^\d+$/.test(sp)) idx = Math.max(0, Math.min(steps.length - 1, Number(sp) - 1));
+    }
+
+    if (idx >= steps.length) {
+      voiceStore.cookSession = { dishName, steps, stepIndex: steps.length - 1, updatedAt: Date.now() };
+      persistVoiceStore();
+      return {
+        ok: true,
+        title: `Finished ${dishName}`,
+        speech: `That was the final step for ${dishName}! Say "mark dinner as cooked" when you're ready to update your inventory.`,
+        stepIndex: steps.length - 1,
+        keepSession: false,
+      };
+    }
+
+    idx = Math.max(0, Math.min(steps.length - 1, idx));
+    voiceStore.cookSession = { dishName, steps, stepIndex: idx, updatedAt: Date.now() };
+    persistVoiceStore();
+
+    const prefix =
+      action === "start_cooking"
+        ? `Let's cook ${dishName}. There are ${steps.length} steps. Step 1: `
+        : `Step ${idx + 1} of ${steps.length}: `;
+    const suffix = idx < steps.length - 1 ? " Say next step or repeat when ready." : " That's the last step!";
+    return {
+      ok: true,
+      title: `${dishName} · Step ${idx + 1}/${steps.length}`,
+      speech: `${prefix}${steps[idx]}${suffix}`,
+      stepIndex: idx,
+      totalSteps: steps.length,
+      keepSession: idx < steps.length - 1,
+    };
+  }
+
+  if (action === "mark_cooked") {
+    const found = findPrimaryDinner(snap, todayIso);
+    if (!found) {
+      return {
+        ok: true,
+        title: "Mark Dinner Cooked",
+        speech: "There's no dinner scheduled for today to mark as cooked.",
+        keepSession: false,
+      };
+    }
+    if (found.dinner.done) {
+      return {
+        ok: true,
+        title: "Already Cooked",
+        speech: `${found.dinner.name} is already marked cooked for today.`,
+        keepSession: false,
+      };
+    }
+    found.dinner.done = true;
+    voiceStore.pending.push({
+      id: crypto.randomBytes(8).toString("hex"),
+      type: "mark_cooked",
+      date: todayIso,
+      dishName: found.dinner.name,
+      at: new Date().toISOString(),
+    });
+    if (voiceStore.pending.length > 50) voiceStore.pending = voiceStore.pending.slice(-50);
+    persistVoiceStore();
+    return {
+      ok: true,
+      title: "Marked Cooked",
+      speech: `Done! I marked ${found.dinner.name} as cooked. Your inventory will deduct automatically the next time Mealy syncs.`,
+      keepSession: false,
+    };
+  }
+
+  if (action === "groceries") {
+    const remaining = (snap.groceries || []).filter((g) => !g.checked);
+    if (!remaining.length) {
+      return {
+        ok: true,
+        title: "Grocery List",
+        speech: "Your Mealy grocery list is completely checked off — nothing left to buy!",
+        keepSession: false,
+      };
+    }
+    const shown = remaining.slice(0, 12).map((g) => (g.qty ? `${g.name} (${g.qty})` : g.name));
+    const more = remaining.length > 12 ? ` Plus ${remaining.length - 12} more items in the app.` : "";
+    return {
+      ok: true,
+      title: `Grocery List (${remaining.length} left)`,
+      speech: `You have ${remaining.length} ${remaining.length === 1 ? "item" : "items"} left on your grocery list: ${joinSpeechList(shown)}.${more}`,
+      keepSession: false,
+    };
+  }
+
+  if (action === "add_grocery") {
+    const cleanItem = cleanSpeechText(item, 80);
+    if (!cleanItem) {
+      return {
+        ok: true,
+        title: "Add to Groceries",
+        speech: "What item would you like me to add to your Mealy grocery list?",
+        keepSession: true,
+      };
+    }
+    const exists = (snap.groceries || []).some((g) => !g.checked && g.name.toLowerCase() === cleanItem.toLowerCase());
+    if (!exists) {
+      snap.groceries = Array.isArray(snap.groceries) ? snap.groceries : [];
+      snap.groceries.push({ name: cleanItem, qty: "1 pc", cat: "Other", checked: false });
+    }
+    voiceStore.pending.push({
+      id: crypto.randomBytes(8).toString("hex"),
+      type: "add_grocery",
+      item: cleanItem,
+      at: new Date().toISOString(),
+    });
+    if (voiceStore.pending.length > 50) voiceStore.pending = voiceStore.pending.slice(-50);
+    persistVoiceStore();
+    return {
+      ok: true,
+      title: "Added to Grocery List",
+      speech: `Added ${cleanItem} to your Mealy grocery list.`,
+      keepSession: false,
+    };
+  }
+
+  if (action === "check_inventory") {
+    const needle = cleanSpeechText(item, 80).toLowerCase();
+    if (!needle) {
+      return {
+        ok: true,
+        title: "Check Inventory",
+        speech: "Which ingredient would you like me to check in your kitchen inventory?",
+        keepSession: true,
+      };
+    }
+    const tokens = needle.split(/\s+/).filter(Boolean);
+    const matches = (snap.inventory || []).filter((it) => {
+      const hay = it.name.toLowerCase();
+      return hay.includes(needle) || needle.includes(hay) || tokens.every((t) => hay.includes(t));
+    });
+    if (!matches.length) {
+      return {
+        ok: true,
+        title: `Inventory: ${item}`,
+        speech: `I didn't find ${cleanSpeechText(item, 60)} in your Mealy inventory.`,
+        keepSession: false,
+      };
+    }
+    const desc = matches.slice(0, 4).map((m) => {
+      const fresh = m.label ? `, ${m.label}` : "";
+      return `${m.qty} ${m.unit} of ${m.name} in the ${m.zone}${fresh}`;
+    });
+    return {
+      ok: true,
+      title: `Inventory: ${matches[0].name}`,
+      speech: `Yes! You have ${joinSpeechList(desc)}.`,
+      keepSession: false,
+    };
+  }
+
+  if (action === "expiring") {
+    const soon = (snap.inventory || []).filter((it) => it.status === "expired" || it.status === "soon");
+    if (!soon.length) {
+      return {
+        ok: true,
+        title: "Use Soon",
+        speech: "Good news! Nothing in your Mealy inventory is expiring or needs to be used soon right now.",
+        keepSession: false,
+      };
+    }
+    const list = soon.slice(0, 8).map((it) => `${it.name}${it.label ? ` (${it.label})` : ""}`);
+    const more = soon.length > 8 ? ` And ${soon.length - 8} more in the app.` : "";
+    return {
+      ok: true,
+      title: `Use Soon (${soon.length})`,
+      speech: `You have ${soon.length} ${soon.length === 1 ? "item" : "items"} to use soon: ${joinSpeechList(list)}.${more}`,
+      keepSession: false,
+    };
+  }
+
+  return {
+    ok: true,
+    title: "Mealy Voice Help",
+    speech: "You can ask Mealy what's for dinner today, tomorrow, or this week, check leftovers, read tonight's ingredients, cook step-by-step, mark dinner cooked, check or add groceries, check if you have an ingredient, or ask what needs to be used soon.",
+    keepSession: false,
+  };
+}
+
+const VOICE_ADMIN_EMAIL = "eloraireneisrael@gmail.com";
+
+function requireVoiceAdmin(req, res, next) {
+  const email = String(req.user?.email || "").trim().toLowerCase();
+  if (email !== VOICE_ADMIN_EMAIL) {
+    return res.status(403).json({ error: "Voice developer setup is restricted to the app owner." });
+  }
+  return next();
+}
+
+// Authenticated household voice configuration & sync routes
+app.get("/api/voice/config", requireFamilyAuth, requireVoiceAdmin, async (req, res) => {
+  const token = extractBearerToken(req);
+  const info = await getOrCreateVoiceKey(token);
+  return res.json({
+    ok: true,
+    voiceKey: info.voiceKey,
+    keyConfigured: info.keyConfigured,
+    keyHint: info.keyHint,
+    pinnedEnv: info.pinnedEnv,
+    persisted: info.persisted,
+    syncedAt: voiceStore.snapshot?.syncedAt || null,
+    pendingCount: voiceStore.pending.length,
+  });
+});
+
+app.post("/api/voice/rotate", requireFamilyAuth, requireVoiceAdmin, async (req, res) => {
+  if (String(process.env.MEALY_VOICE_KEY || "").trim().length >= 16) {
+    return res.status(400).json({ error: "Voice key is pinned via server environment variable." });
+  }
+  const token = extractBearerToken(req);
+  await loadVoiceStoreFromSupabase(token, false);
+  const fresh = crypto.randomBytes(24).toString("base64url");
+  setNewVoiceKey(fresh);
+  const persisted = await persistVoiceStore(token);
+  return res.json({
+    ok: true,
+    voiceKey: fresh,
+    keyConfigured: true,
+    keyHint: voiceStore.voiceKeyHint,
+    persisted: !!persisted,
+  });
+});
+
+app.post("/api/voice/sync", requireFamilyAuth, async (req, res) => {
+  const clean = sanitizeVoiceSnapshot(req.body);
+  if (!clean) return res.status(400).json({ error: "Invalid voice snapshot payload." });
+  const token = extractBearerToken(req);
+  await loadVoiceStoreFromSupabase(token, false);
+  voiceStore.snapshot = clean;
+  const persisted = await persistVoiceStore(token);
+  return res.json({
+    ok: true,
+    syncedAt: clean.syncedAt,
+    pendingCount: voiceStore.pending.length,
+    persisted: !!persisted,
+  });
+});
+
+app.get("/api/voice/pending", requireFamilyAuth, async (req, res) => {
+  const token = extractBearerToken(req);
+  await loadVoiceStoreFromSupabase(token, false);
+  return res.json({ ok: true, items: voiceStore.pending.slice() });
+});
+
+app.post("/api/voice/pending/ack", requireFamilyAuth, async (req, res) => {
+  const token = extractBearerToken(req);
+  await loadVoiceStoreFromSupabase(token, false);
+  const ids = Array.isArray(req.body?.ids) ? new Set(req.body.ids.map((x) => String(x || ""))) : null;
+  if (!ids || !ids.size) return res.json({ ok: true, remaining: voiceStore.pending.length });
+  voiceStore.pending = voiceStore.pending.filter((it) => !ids.has(String(it.id)));
+  await persistVoiceStore(token);
+  return res.json({ ok: true, remaining: voiceStore.pending.length });
+});
+
+// Siri Shortcuts & universal voice endpoint (GET or POST)
+function handleVoiceRequest(req, res) {
+  const src = req.method === "POST" ? { ...(req.query || {}), ...(req.body || {}) } : req.query || {};
+  const action = cleanSpeechText(src.action || (src.q ? "ask" : "dinner_today"), 40).toLowerCase();
+  const item = cleanSpeechText(src.item || src.ingredient || "", 80);
+  const stepParam = cleanSpeechText(src.step || "", 16);
+  const query = cleanSpeechText(src.q || src.query || "", 200);
+  const result = executeVoiceCommand({ action, item, stepParam, query });
+  const fmt = String(src.format || "").toLowerCase();
+  res.setHeader("Cache-Control", "no-store");
+  if (fmt === "text" || fmt === "plain") {
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    return res.send(result.speech);
+  }
+  return res.json(result);
+}
+
+app.get("/api/voice", requireVoiceKey, handleVoiceRequest);
+app.post("/api/voice", requireVoiceKey, handleVoiceRequest);
+
+// Alexa Custom Skill webhook endpoint
+app.post("/api/alexa", requireVoiceKey, (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const reqType = body.request?.type || "";
+  const sessionAttrs =
+    body.session?.attributes && typeof body.session.attributes === "object"
+      ? { ...body.session.attributes }
+      : {};
+
+  const buildAlexa = (speech, title = "Mealy", keepOpen = false, attrs = sessionAttrs) => ({
+    version: "1.0",
+    sessionAttributes: attrs,
+    response: {
+      outputSpeech: { type: "PlainText", text: speech },
+      card: { type: "Simple", title, content: speech },
+      ...(keepOpen
+        ? {
+            reprompt: {
+              outputSpeech: {
+                type: "PlainText",
+                text: "Say next step, repeat step, previous step, or stop.",
+              },
+            },
+          }
+        : {}),
+      shouldEndSession: !keepOpen,
+    },
+  });
+
+  if (reqType === "SessionEndedRequest") {
+    return res.json({ version: "1.0", response: { shouldEndSession: true } });
+  }
+
+  if (reqType === "LaunchRequest") {
+    const out = executeVoiceCommand({ action: "dinner_today" });
+    return res.json(
+      buildAlexa(
+        `Welcome to Mealy. ${out.speech} You can also ask for ingredients, start cooking, or check your grocery list.`,
+        "Mealy",
+        true
+      )
+    );
+  }
+
+  if (reqType === "IntentRequest") {
+    const intentName = String(body.request?.intent?.name || "");
+    const slots = body.request?.intent?.slots || {};
+    const slotVal = (name) => cleanSpeechText(slots?.[name]?.value || "", 80);
+
+    if (intentName === "AMAZON.StopIntent" || intentName === "AMAZON.CancelIntent") {
+      return res.json(buildAlexa("Goodbye from Mealy! Happy cooking.", "Mealy", false));
+    }
+    if (intentName === "AMAZON.HelpIntent") {
+      const out = executeVoiceCommand({ action: "help" });
+      return res.json(buildAlexa(out.speech, out.title, true));
+    }
+
+    const intentMap = {
+      GetDinnerTodayIntent: () => executeVoiceCommand({ action: "dinner_today" }),
+      GetDinnerTomorrowIntent: () => executeVoiceCommand({ action: "dinner_tomorrow" }),
+      GetWeekPlanIntent: () => executeVoiceCommand({ action: "week_plan" }),
+      GetLeftoversIntent: () => executeVoiceCommand({ action: "leftovers" }),
+      GetIngredientsIntent: () => executeVoiceCommand({ action: "ingredients" }),
+      StartCookingIntent: () => executeVoiceCommand({ action: "start_cooking", sessionStep: 0 }),
+      NextStepIntent: () =>
+        executeVoiceCommand({
+          action: "next_step",
+          sessionStep: Number.isInteger(sessionAttrs.stepIndex) ? sessionAttrs.stepIndex : null,
+        }),
+      PreviousStepIntent: () =>
+        executeVoiceCommand({
+          action: "prev_step",
+          sessionStep: Number.isInteger(sessionAttrs.stepIndex) ? sessionAttrs.stepIndex : null,
+        }),
+      RepeatStepIntent: () =>
+        executeVoiceCommand({
+          action: "repeat_step",
+          sessionStep: Number.isInteger(sessionAttrs.stepIndex) ? sessionAttrs.stepIndex : null,
+        }),
+      MarkCookedIntent: () => executeVoiceCommand({ action: "mark_cooked" }),
+      GetGroceriesIntent: () => executeVoiceCommand({ action: "groceries" }),
+      AddGroceryIntent: () => executeVoiceCommand({ action: "add_grocery", item: slotVal("item") }),
+      CheckInventoryIntent: () => executeVoiceCommand({ action: "check_inventory", item: slotVal("ingredient") || slotVal("item") }),
+      GetExpiringIntent: () => executeVoiceCommand({ action: "expiring" }),
+    };
+
+    const handler = intentMap[intentName];
+    if (handler) {
+      const out = handler();
+      if (Number.isInteger(out.stepIndex)) sessionAttrs.stepIndex = out.stepIndex;
+      return res.json(buildAlexa(out.speech, out.title || "Mealy", !!out.keepSession, sessionAttrs));
+    }
+
+    const fallbackOut = executeVoiceCommand({ action: "help" });
+    return res.json(buildAlexa(fallbackOut.speech, "Mealy", true));
+  }
+
+  return res.json(buildAlexa("Sorry, I didn't understand that Mealy request.", "Mealy", false));
+});
+
 const sendIndex = (_req, res) => {
   res.set("Cache-Control", "no-store");
   res.sendFile(path.join(__dirname, "index.html"));
 };
 
-app.get(["/", "/index.html"], sendIndex);
+app.get(["/", "/index.html", "/tips"], sendIndex);
 app.use(express.static(path.join(__dirname, "public")));
 app.use(express.static(__dirname));
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
@@ -1828,6 +2885,7 @@ app.use(sendIndex);
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`Mealy server listening on http://${HOST}:${PORT}`);
+  loadVoiceStoreFromSupabase("", true).catch(() => {});
 });
 server.requestTimeout = 300_000;
 server.headersTimeout = 65_000;

@@ -1,13 +1,12 @@
-const CACHE_NAME = "mealy-static-v25";
+const CACHE_NAME = "mealy-static-v26";
 const STATIC_ASSETS = [
-  "/manifest.json",
-  "/community-recipes.json",
-  "/icon.svg",
-  "/apple-touch-icon.png",
-  "/pwa-192x192.png",
-  "/pwa-512x512.png",
-  "/pwa-maskable-512x512.png",
-  "/vendor/supabase.js"
+  "./public/manifest.json",
+  "./public/community-recipes.json",
+  "./public/icon.svg",
+  "./public/apple-touch-icon.png",
+  "./public/pwa-192x192.png",
+  "./public/pwa-512x512.png",
+  "./public/pwa-maskable-512x512.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -31,25 +30,25 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.includes("/api/")) return;
 
   // Network-first for HTML navigation so auth callbacks and updates always stay fresh
-  if (req.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {
+  if (req.mode === "navigate" || url.pathname.endsWith("/") || url.pathname.endsWith("/index.html")) {
     event.respondWith(
       fetch(req)
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put("/", copy)).catch(() => {});
+            caches.open(CACHE_NAME).then((c) => c.put("./", copy)).catch(() => {});
           }
           return res;
         })
-        .catch(() => caches.match("/") || caches.match(req))
+        .catch(() => caches.match("./") || caches.match(req))
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets & vendor scripts
+  // Stale-while-revalidate for static assets
   event.respondWith(
     caches.match(req).then((cached) => {
       const net = fetch(req)

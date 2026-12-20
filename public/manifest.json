@@ -1,10 +1,10 @@
 {
-  "id": "/",
+  "id": "../",
   "name": "Mealy",
   "short_name": "Mealy",
   "description": "Private family meal planner, weekly calendar, smart grocery list, and kitchen inventory.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "../",
+  "scope": "../",
   "display": "standalone",
   "orientation": "portrait-primary",
   "theme_color": "#0A7B74",
@@ -13,19 +13,19 @@
   "categories": ["food", "lifestyle", "utilities"],
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "./pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
